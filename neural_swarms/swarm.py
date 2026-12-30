@@ -2398,6 +2398,9 @@ def wait_steer(run_id, client_id, wait_reply=False, timeout=120, after_id=0):
 # ---------------------------------------------------------------- the CLI
 
 def main():
+    for stream in (sys.stdout, sys.stderr):  # a Windows console that is not UTF-8 cannot print our arrows and
+        if hasattr(stream, "reconfigure"):   # ticks: that raised, and took the supervisor and its runs with it
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(prog="neural-swarm", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("init")
