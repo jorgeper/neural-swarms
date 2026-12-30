@@ -98,6 +98,18 @@ def open_db(run_id):
     return db
 
 
+def swap_in(temp, path):
+    """temp -> path. On Windows the swap is refused while another process has path open, and the
+    agents' mailboxes read status.json all the time: try again for a moment instead of ending the run."""
+    for attempt in range(200):
+        try:
+            temp.replace(path)
+            return
+        except PermissionError:
+            if attempt == 199:
+                return  # still held after about four seconds: keep the old file, the next write swaps again
+            time.sleep(0.02)
+
 def log(db, agent, type_, **data):
     db.execute("insert into events (ts, agent, type, data) values (?, ?, ?, ?)",
                (time.time(), agent, type_, json.dumps(data)))
@@ -1291,7 +1303,7 @@ class PostOffice:
         path = self.folder / "state.json"
         temp = path.with_suffix(".tmp")
         temp.write_text(json.dumps(data, indent=2))
-        temp.replace(path)
+        swap_in(temp, path)
 
     def resume_recap(self, agent):
         """Compact recap of an agent's earlier run from events.db, if native session resume isn't available."""
@@ -1596,7 +1608,7 @@ class PostOffice:
         path = next(iter(self.agents.values())).status
         temp = path.with_suffix(".tmp")
         temp.write_text(json.dumps(status))
-        temp.replace(path)
+        swap_in(temp, path)
 
     # ---- budgets
 
