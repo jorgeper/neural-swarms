@@ -154,6 +154,7 @@ def test_unfenced_codex_uses_its_own_sandbox(run, unsandboxed, tmp_path):
     assert json.dumps(str(project.resolve())) in config and json.dumps(str((run / "shared" / "notes").resolve())) in config
     assert 'cli_auth_credentials_store = "ephemeral"' in config
     args = sandbox.codex_sandbox_args([project])
+    assert ('windows.sandbox="unelevated"' in args) == (sys.platform == "win32")  # without it Codex only reads there
     assert args[:2] == ["-s", "workspace-write"] and f"writable_roots={json.dumps([str(project)])}" in " ".join(args)
 
 
@@ -629,7 +630,7 @@ def commands(value):
 
 
 def test_default_and_overridden_commands():
-    assert commands(None) == ["neuralcode", "claude-agent-acp", "codex-acp", "claude", "codex", "agy"]
+    assert commands(None) == ["neuralcode", "claude-agent-acp", "codex-acp", "claude", "codex", "agy", "copilot"]
     assert commands(" neuralcode , codex-acp,,") == ["neuralcode", "codex-acp"]
     assert commands("neuralcode") == ["neuralcode"]
 

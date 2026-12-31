@@ -2,6 +2,7 @@
 
   neural-swarm init                       install the neural-swarm-god skill for Claude Code and neural-code
   neural-swarm providers                  set up the agents you have: logins and API keys (see providers.py)
+  neural-swarm github login               a GitHub login for Copilot agents, on Windows (see github.py)
   neural-swarm validate swarm.yaml        check a swarm file (or - for stdin)
   neural-swarm launch swarm.yaml          validate, start it, print its ID (- reads the file from stdin)
       --project .                         agents with `write: [project]` edit this folder directly
@@ -32,6 +33,7 @@ Also usable from Python:  from neural_swarms.swarm import launch;  run_id = laun
 
 import argparse
 import asyncio
+import faulthandler
 import json
 import os
 import re
@@ -48,13 +50,14 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from . import providers
+from . import copilot, ending, github, providers
 from .config import PROJECT, Caps, grants, load, starters, total_budget
 from .home import HEARTBEAT, HOME, LOCK, LOG, REQUESTS, RUNS
 from .permissions import respond
 from .sandbox import ACP, SANDBOXED, adapter_env, auth_method, home as adapter_home, session_settings, write_roots
 from .sandbox import backend as sandbox_backend
 from .sandbox import codex_sandbox_args
+from .sandbox import mode as sandbox_mode
 from .sandbox import usage as adapter_usage
 from .sandbox import adapter as adapter_of
 from .sandbox import wrap as sandbox_wrap
@@ -147,6 +150,9 @@ def launch(path, caps=None, text=None, project=None):
         problems.append(f"--project {project}: that's inside {HOME}")
     if writers and not project:
         problems.append(f"{', '.join(writers)} may write the project, but no --project was given")
+    copilots = [a.id for a in [*config.agents, *config.templates] if a.id in writers and adapter_of(a.command) == "copilot"]
+    if project and copilots and HOME.resolve().is_relative_to(project):  # it could write its own sandbox's settings
+        problems.append(f"--project {project}: {HOME} is inside it, and {', '.join(copilots)} could change its own sandbox")
     if problems:
         raise ValueError("\n".join(problems))
 
@@ -165,6 +171,7 @@ def launch(path, caps=None, text=None, project=None):
     can = frozen["grants"] = grants(config)  # what each agent may actually do, expanded once
     frozen["start"] = starters(config)
     frozen["budget_tokens"] = total_budget(config)  # the whole swarm's
+    off = frozen["copilot_unsandboxed"] = sandbox_mode() == "off"  # your choice, for this run and whoever it creates
     frozen["max_agents"] = caps.max_agents  # spawned agents count too
     frozen["project"] = str(project) if project else None
     if project:  # what it looked like before, to tell what the swarm changed
@@ -195,9 +202,9 @@ def launch(path, caps=None, text=None, project=None):
         spec["cwd"] = str(project) if PROJECT in can[agent.id]["write"] else None
         (run / "agents" / agent.id).mkdir(parents=True)
         spec["adapter"] = adapter_of(agent.command)  # what it is, before setup wraps the command
-        spec["sandbox"] = sandbox_backend() if spec["adapter"] in SANDBOXED else None  # what fences it, if anything
+        spec["sandbox"] = fence(spec["adapter"], off)  # what fences it, if anything
         spec["command"] = setup(run, agent.id, agent.command, can[agent.id], config.swarm.private,
-                                project=spec["cwd"])
+                                project=spec["cwd"], off=off)
     (run / "swarm.json").write_text(json.dumps(frozen, indent=2))
     (run / "swarm.yaml").write_text(text)  # exactly what was launched
 
@@ -224,7 +231,12 @@ def hiding(run, me, can, private):
     return [HOME.resolve() if HOME.resolve() in run.parents else run], readable
 
 
-def setup(run, me, command, can, private=False, project=None):
+def fence(adapter, off=False):
+    """What keeps an agent of this kind inside its folders: our OS sandbox, Copilot's own (off: not in this run), or None."""
+    return (None if off else "copilot") if adapter == "copilot" else sandbox_backend() if adapter in SANDBOXED else None
+
+
+def setup(run, me, command, can, private=False, project=None, off=False):
     """The command that starts an agent, after giving neural-code its settings and home.
 
     neural-code may write only inside its own folder; the settings let it write the
@@ -239,6 +251,11 @@ def setup(run, me, command, can, private=False, project=None):
     command = [shutil.which(command[0]) or command[0], *command[1:]]  # the installed program, found now
     write, network = can["write"], can.get("network", True)
     hide, readable = hiding(run, me, can, private)
+    if adapter_of(command) == "copilot":  # its own sandbox, locked by settings it cannot write
+        shared = [run / "shared"] if not private else []
+        copilot.write_settings(adapter_home(run, me), write_roots(run, me, write, project), [*shared, *readable], hide, network,
+                               local=not private, off=off)
+        return command
     if adapter_of(command) in SANDBOXED:
         return sandbox_wrap(command, adapter_of(command), run, me, write, project, hide=hide, readable=readable)
     if Path(command[0]).name != "neuralcode":
@@ -421,12 +438,37 @@ def up(port=8642):
     for request in REQUESTS.glob("*.claimed"):  # claimed by a supervisor that died before starting it
         if not (RUNS / request.stem / "harness.pid").exists():
             request.rename(request.with_suffix(".json"))
-    running = {}
+    running = ending.at_start()  # started by an earlier supervisor, and still going
+    for run in RUNS.glob("*/"):
+        if run.name not in running:
+            forget_login(run.name)  # killed together with its supervisor: nobody took it
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # `neural-swarm down`
     try:
         supervise(url, running)
     finally:
         HEARTBEAT.unlink(missing_ok=True)
+
+
+def forget_login(run_id):
+    """No agent of a run that is over keeps your GitHub login."""
+    try:
+        github.take_from_run(RUNS / run_id)
+    except (github.LoginError, OSError) as problem:
+        print(f"the GitHub login is still in {run_id}: {problem}", flush=True)
+
+
+async def keep_login(db):
+    """While a run is on, renew the GitHub login its agents have before it ends."""
+    said = None
+    while True:
+        await asyncio.sleep(60)
+        try:
+            await asyncio.to_thread(github.current)
+            said = None
+        except (github.LoginError, OSError) as problem:
+            if str(problem) != said:
+                said = str(problem)
+                log(db, None, "github_login", problem=said)
 
 
 def supervise(url, running):
@@ -449,7 +491,8 @@ def supervise(url, running):
             print(f"▶ started {run_id}" + (f"    {url}/#/run/{run_id}" if url else ""), flush=True)
         for run_id, process in list(running.items()):
             if process.poll() is not None:
-                print(f"■ finished {run_id}", flush=True)
+                print(f"■ finished {run_id}: {ending.record(run_id, process.poll())}", flush=True)
+                forget_login(run_id)  # a run that was stopped or crashed had no chance to
                 del running[run_id]
         time.sleep(0.5)
 
@@ -558,6 +601,7 @@ class Agent:
         self.handling = []  # requests (expect_reply) shown to it and not yet settled: it owes replies
         self.may_reply = {}  # message id -> sender: what it may answer this turn, each once
         self.sends = 0  # messages sent in this turn
+        self.sandbox_said = set()  # what was logged about a sandbox that cannot run
         self.interrupted = False  # cancelled by an operator steer (--interrupt), not a failure
         # budget: tokens are neural-code's session totals (prompt + completion), across every turn
         self.budget = spec.get("budget_tokens") or 0
@@ -581,7 +625,23 @@ class Agent:
         kind = self.spec.get("adapter") or adapter_of(self.spec["command"])  # recorded at setup (command[0] may be
         # the sandbox by now); a run frozen before that was recorded has only neural-code's plain command
         self.kind, self.counted = kind, 0.0
-        if kind in (*ACP, "agy"):  # its own home (or TMPDIR) in the run; the model is chosen after session/new
+        if kind == "copilot":
+            off = not self.fenced()
+            command += copilot.flags(self.world, self.grants.get("network", True), off)
+            env = {**agent_env(), **copilot.environment(adapter_home(self.run, self.id)), **copilot.author(self.cwd)}
+            try:
+                env |= await asyncio.to_thread(copilot.add_github, adapter_home(self.run, self.id), github.give, env["PATH"])
+            except (github.LoginError, OSError, ValueError) as problem:  # it can still do what needs no GitHub
+                log(self.db, self.id, "github_login", problem=str(problem))
+            copilot.check_settings(adapter_home(self.run, self.id),
+                                   write_roots(self.run, self.id, self.grants.get("write", []), self.spec.get("cwd")),
+                                   self.grants.get("network", True), off)
+            self._meter = copilot.Meter(self._prior_usage)  # Copilot counts from the start of its process
+            if off:
+                log(self.db, self.id, "no_sandbox", agents=[self.id], reason=copilot.NO_SANDBOX)
+            else:
+                self.no_sandbox(copilot.sandbox_problem())
+        elif kind in (*ACP, "agy"):  # its own home (or TMPDIR) in the run; the model is chosen after session/new
             env = adapter_env(agent_env(), adapter_home(self.run, self.id), kind)
         else:
             env = {**agent_env(keys=kind == "neuralcode"), "MODEL": self.spec["model"]}
@@ -618,7 +678,7 @@ class Agent:
                     "sessionId": resume_session, "cwd": str(self.cwd), "mcpServers": servers})
                 self.session = (loaded or {}).get("sessionId") or resume_session
                 resumed = True
-                if kind in (*ACP, "agy") and isinstance(loaded, dict) and loaded.get("configOptions"):
+                if kind in (*ACP, "agy", "copilot") and isinstance(loaded, dict) and loaded.get("configOptions"):
                     for method, params in session_settings(
                             kind, {"sessionId": self.session, **loaded},
                             self.spec["model"], self.spec.get("effort"), fenced=self.fenced()):
@@ -631,14 +691,14 @@ class Agent:
         if not resumed:
             session = await self.request("session/new", {"cwd": str(self.cwd), "mcpServers": servers})
             self.session = session["sessionId"]
-            if kind in (*ACP, "agy"):  # never run some other model than the one asked for
+            if kind in (*ACP, "agy", "copilot"):  # never run some other model than the one asked for
                 for method, params in session_settings(kind, session, self.spec["model"], self.spec.get("effort"),
                                                        fenced=self.fenced()):
                     await self.request(method, params)
         return resumed
 
     def fenced(self):
-        """Is an OS sandbox of ours around it? A run frozen before this was recorded was sandboxed."""
+        """Is there a sandbox around it (see fence)? A run frozen before this was recorded was sandboxed."""
         return "sandbox" not in self.spec or bool(self.spec["sandbox"])
 
     async def prompt(self, text):
@@ -646,6 +706,10 @@ class Agent:
         result = await self.request("session/prompt", {
             "sessionId": self.session, "prompt": [{"type": "text", "text": text}]})
         self.flush()
+        if getattr(self, "kind", None) == "copilot":
+            if isinstance(result, dict) and result.get("usage"):
+                self._measured(self._meter.turn_ended(result["usage"]), used=None)
+            return result
         if isinstance(result, dict) and result.get("usage") and self._turn_usage is None:
             self._record_turn_usage(result["usage"], used=None)
         if self._turn_usage:
@@ -654,6 +718,18 @@ class Agent:
             self._turn_usage = None
         self.count_tokens(every=0)  # the turn's last call is in the logs now
         return result
+
+    def no_sandbox(self, problem):
+        """Say, once for each reason, that Copilot's sandbox does not run this agent's commands."""
+        if problem and problem not in self.sandbox_said:
+            self.sandbox_said.add(problem)
+            log(self.db, self.id, "sandbox_failed", problem=problem)
+
+    def _measured(self, session, used):
+        """Copilot's tokens so far, as its Meter has them."""
+        self.usage, self.tokens = session, session["prompt_tokens"] + session["completion_tokens"]
+        log(self.db, self.id, "usage", used=used, session=session, cost=round(self.cost, 6))
+        self.on_tokens()
 
     def _record_turn_usage(self, turn_usage, used):
         """Record per-turn usage (such as agy's turnUsage), summing over completed turns."""
@@ -733,7 +809,8 @@ class Agent:
                 self.flush()
                 # roots: the same folders its OS sandbox lets it write
                 roots = write_roots(self.run, self.id, self.grants.get("write", []), self.spec.get("cwd"))
-                result, what = respond(message["params"], self.cwd, roots, self.grants.get("network", False), self.world)
+                result, what = respond(message["params"], self.cwd, roots, self.grants.get("network", False), self.world,
+                                       sealed=getattr(self, "kind", None) == "copilot" and self.fenced())
                 log(self.db, self.id, "permission", **what)
                 self.send({"id": message["id"], "result": result})
 
@@ -756,8 +833,13 @@ class Agent:
         elif kind == "tool_call_update" and update.get("status") in ("completed", "failed"):
             log(self.db, self.id, "tool_result", call=update.get("toolCallId"), status=update["status"],
                 output=str(update.get("rawOutput") or "")[:2000])
+            if getattr(self, "kind", None) == "copilot":
+                self.no_sandbox(copilot.not_started(update.get("rawOutput")))
         if kind in ("tool_call", "tool_call_update"):
             self.count_tokens()
+        if kind == "usage_update" and getattr(self, "kind", None) == "copilot":
+            self._measured(self._meter.model_call(update.get("used") or 0), used=update.get("used"))
+            return
         if kind == "usage_update":
             meta = update.get("_meta") or {}
             agy_turn = (meta.get("antigravity") or {}).get("turnUsage")
@@ -1213,6 +1295,7 @@ class PostOffice:
         self.templates = {t["id"]: t for t in swarm.get("templates") or []}
         self.shared = (swarm.get("swarm") or {}).get("shared") or []
         self.private = bool((swarm.get("swarm") or {}).get("private"))
+        self.copilot_unsandboxed = bool(swarm.get("copilot_unsandboxed"))
         self.project = swarm.get("project")
         self.max_agents = swarm.get("max_agents") or 8
         world = swarm.get("environment")
@@ -1393,9 +1476,9 @@ class PostOffice:
         team = [*self.agents, name]
         spec = {**template, "id": name, "parent": parent.id, "template": template["id"],
                 "adapter": adapter_of(template["command"]),
-                "sandbox": sandbox_backend() if adapter_of(template["command"]) in SANDBOXED else None,
+                "sandbox": fence(adapter_of(template["command"]), self.copilot_unsandboxed),
                 "command": setup(self.folder, name, template["command"], can, self.private,
-                                 project=self.project),
+                                 project=self.project, off=self.copilot_unsandboxed),
                 "prompt": template["prompt"].rstrip() + "\n\n" + where_things_are(
                     self.folder, name, team, self.shared, can, self.start, self.templates, parent=parent.id,
                     project=self.project, private=self.private) + in_the_world(self.env_name),
@@ -1775,7 +1858,8 @@ class PostOffice:
 
     async def run(self):
         async def open_one(agent):
-            log(self.db, agent.id, "agent_start", model=agent.spec["model"], command=agent.spec["command"])
+            log(self.db, agent.id, "agent_start", model=agent.spec["model"], effort=agent.spec.get("effort"),
+                command=agent.spec["command"])
             try:
                 await asyncio.wait_for(agent.open(), STARTUP_TIMEOUT)
             except Exception as failure:  # noqa: BLE001
@@ -1837,8 +1921,8 @@ class PostOffice:
     async def first_wake(self, agent, batch):
         """A dormant agent's first mail: start (or resume) it, and give it the mail."""
         resuming_agent = bool(agent.saved_session) or (self.resuming and agent.turns > 0)
-        log(self.db, agent.id, "agent_start", model=agent.spec["model"], command=agent.spec["command"],
-            resumed=resuming_agent)
+        log(self.db, agent.id, "agent_start", model=agent.spec["model"], effort=agent.spec.get("effort"),
+            command=agent.spec["command"], resumed=resuming_agent)
         try:
             resumed = await asyncio.wait_for(agent.open(resume_session=agent.saved_session), STARTUP_TIMEOUT)
             if resumed:
@@ -1893,7 +1977,7 @@ async def run_swarm(run_id):
         if resuming:
             row = db.execute("select data from events where type = 'prices' order by id desc limit 1").fetchone()
             price_list = (json.loads(row[0]).get("models") if row else None) or prices(
-                {a["model"] for a in swarm["agents"] if a.get("adapter") not in SANDBOXED})
+                {a["model"] for a in swarm["agents"] if a.get("adapter") not in (*SANDBOXED, "copilot")})
             log(db, None, "run_resumed", add_budget=add_budget)
             marker.unlink(missing_ok=True)  # run_resumed is logged: views no longer see the old run_done
         else:
@@ -1904,7 +1988,7 @@ async def run_swarm(run_id):
                 from .sandbox import warning
 
                 log(db, None, "no_sandbox", agents=bare, reason=warning())
-            price_list = prices({a["model"] for a in swarm["agents"] if a.get("adapter") not in SANDBOXED})
+            price_list = prices({a["model"] for a in swarm["agents"] if a.get("adapter") not in (*SANDBOXED, "copilot")})
             log(db, None, "prices", models=price_list)
         office = PostOffice(run, swarm, db, price_list, resuming=resuming, add_budget=add_budget)
         main = asyncio.create_task(office.run())
@@ -1912,11 +1996,13 @@ async def run_swarm(run_id):
             asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, main.cancel)
         except (NotImplementedError, AttributeError):
             pass
+        renewing = asyncio.create_task(keep_login(db))
         stopped = False
         try:
             await main
         except asyncio.CancelledError:
             stopped = True
+        renewing.cancel()
         await office.close()
         for agent in office.agents.values():  # anything still alive after a stop
             if getattr(agent, "proc", None) and agent.proc.returncode is None:
@@ -1933,6 +2019,7 @@ async def run_swarm(run_id):
         log(db, None, "run_done", stopped=stopped, outcome=outcome,
             tokens=sum(a.tokens for a in office.agents.values()), cost=round(spent, 6))
     finally:
+        forget_login(run_id)
         pid_file.unlink(missing_ok=True)
         db.close()
 
@@ -1993,7 +2080,7 @@ def describe(type_, data):
         return f"\033[1;35m▶ resumed{extra}\033[0m"
     if type_ == "agent_start":
         tag = "resumed" if data.get("resumed") else "started"
-        return f"\033[2m{tag} · {data['model']}\033[0m"
+        return f"\033[2m{tag} · {data['model']}" + (f" · {data['effort']}" if data.get("effort") else "") + "\033[0m"
     if type_ == "text":
         return data["text"]
     if type_ == "tool_call":
@@ -2037,6 +2124,12 @@ def describe(type_, data):
         return f"\033[1mdone ({data['stop']}) · {data.get('turns', 1)} turns · {data['tokens'] or 0:,} tokens\033[0m"
     if type_ == "agent_error":
         return f"\033[31merror: {data['error']}\033[0m"
+    if type_ == "github_login":
+        return f"\033[33m⚠ GitHub login: {data['problem']}\033[0m"
+    if type_ == "no_sandbox":
+        return f"\033[33m⚠ {data['reason']}\033[0m"
+    if type_ == "sandbox_failed":
+        return f"\033[31m✗ its sandbox did not run a command: {data['problem']}\033[0m"
     if type_ == "environment_state_refused":
         return f"\033[31m✗ its state is too big to show ({data['size']:,} characters, the limit is {data['limit']:,})\033[0m"
     if type_ == "project_changes":
@@ -2046,7 +2139,8 @@ def describe(type_, data):
     if type_ == "run_done":
         spent = f" · {data.get('tokens', 0):,} tokens · ${data['cost']:.3f}" if data.get("cost") else ""
         outcome = data.get("outcome") or ("stopped" if data["stopped"] else "quiescent")
-        return {"stopped": "stopped", "out of budget": "out of budget: everyone stopped"}.get(
+        return {"stopped": "stopped", "out of budget": "out of budget: everyone stopped",
+                "died": f"\033[31mdied: {data.get('why')}\033[0m"}.get(
             outcome, "quiescent: nobody working, no mail left") + spent
     return None
 
@@ -2109,7 +2203,10 @@ def summary(run_id):
                 out["project"] = data
             elif type_ == "run_done":
                 out.update(state="finished", outcome=data.get("outcome") or ("stopped" if data["stopped"] else "quiescent"),
-                           tokens=data.get("tokens"), cost=data.get("cost"))
+                           tokens=data.get("tokens"), cost=data.get("cost"), why=data.get("why"))
+                for agent in agents.values():
+                    if agent["state"] == "working":  # ended from outside: it could not say that it stopped
+                        agent["state"] = "stopped"
     finally:
         db.close()
     if (run / ".resuming").exists():
@@ -2146,6 +2243,8 @@ def show(info):
     lines = [f"{info['id']}: {info['state']}" + (f" ({info['outcome']})" if info.get("outcome") else "")]
     if info.get("cost") is not None:
         lines[0] += f" · {info.get('tokens') or 0:,} tokens · ${info['cost']:.3f}"
+    if info.get("why"):
+        lines.append(f"  {info['why']}")
     for agent in info.get("agents", []):
         how = agent.get("stop") or agent.get("error") or agent["state"]
         lines.append(f"  {agent['id']}: {how}")
@@ -2195,10 +2294,15 @@ def init():
 
 
 def unfenced(run_id):
-    """Say so on stderr when the run's Claude Code or Codex agents have no OS sandbox around them."""
+    """Say so on stderr when agents of the run have no sandbox around them."""
     from .sandbox import warning
 
-    agents = json.loads((RUNS / run_id / "swarm.json").read_text())["agents"]
+    swarm = json.loads((RUNS / run_id / "swarm.json").read_text())
+    agents = swarm["agents"]
+    if any(adapter_of(a["command"]) == "copilot" for a in [*agents, *swarm.get("templates", [])]):
+        said = copilot.NO_SANDBOX if swarm.get("copilot_unsandboxed") else copilot.sandbox_problem()
+        if said:
+            print(f"note: {said}", file=sys.stderr)
     if any(a.get("adapter") in SANDBOXED and not a.get("sandbox") for a in agents) and warning():
         print(f"note: {warning()}", file=sys.stderr)
 
@@ -2216,11 +2320,13 @@ def down():
 
 
 def stop(run_id):
-    pid = RUNS / run_id / "harness.pid"
-    if not pid.exists():
+    harness = ending.stop(run_id)
+    if not harness:
         sys.exit(f"{run_id} isn't running")
-    os.kill(int(pid.read_text()), signal.SIGTERM)
     print(f"stopping {run_id}")
+    if WINDOWS and not supervisor():  # nobody else sees it end
+        ending.record(run_id, harness.wait())
+        forget_login(run_id)
 
 
 def known_agents(run):
@@ -2405,6 +2511,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("init")
     commands.add_parser("providers", add_help=False)  # its own parser: see providers.py
+    commands.add_parser("github", add_help=False)  # its own parser: see github.py
     commands.add_parser("validate", add_help=False)  # its own parser: see validate.py
     p = commands.add_parser("launch")
     p.add_argument("file", help="a swarm file, or - to read it from stdin")
@@ -2446,6 +2553,11 @@ def main():
     if sys.argv[1:2] == ["validate"]:
         from .validate import main as check
         return check(sys.argv[2:])
+    if sys.argv[1:2] == ["github"]:
+        try:
+            sys.exit(github.main(sys.argv[2:]))
+        except KeyboardInterrupt:
+            sys.exit("\nstopped")
     if sys.argv[1:2] == ["providers"]:
         try:
             return providers.main(sys.argv[2:], lambda: agent_env(keys=True))
@@ -2531,6 +2643,7 @@ def main():
             sys.exit(f"not resumed: {bad}")
         except PermissionError as walled:
             sys.exit(f"not resumed: can't write {walled.filename} (sandboxed?). Run the same command in a terminal.")
+        unfenced(args.id)
         if args.wait:
             if len(client_ids) == 1:
                 code, info = wait_steer(args.id, client_ids[0], wait_reply=True, timeout=args.timeout, after_id=after_id)
@@ -2558,6 +2671,7 @@ def main():
     elif args.command == "stop":
         stop(args.id)
     elif args.command == "run":
+        faulthandler.enable()  # a crash of Python itself leaves its reason in harness.log too
         asyncio.run(run_swarm(args.id))
 
 

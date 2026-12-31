@@ -45,6 +45,10 @@ PROVIDERS = {
     "agy": {"program": "agy", "command": "[agy, acp]",
             "status": ["agy", "login", "--status"], "login": ["agy", "login"],
             "install": "https://antigravity.google"},
+    # It has no command that says whether it is logged in: opening a session does (see copilot.logged_in).
+    "copilot": {"program": "copilot", "command": "[copilot, --acp]",
+                "status": [sys.executable, "-m", "neural_swarms.copilot"], "login": ["copilot", "login"],
+                "install": "npm install -g @github/copilot"},
 }
 BY_PROGRAM = {p["program"]: name for name, p in PROVIDERS.items()}
 
@@ -129,7 +133,8 @@ def add(name, found, from_env=False):
             if not interactive:
                 return f"not logged in: run `{' '.join(provider['login'])}` in a terminal"
             print(f"{name}: not logged in yet, starting `{' '.join(provider['login'])}`")
-            subprocess.run(provider["login"])
+            program, *rest = provider["login"]
+            subprocess.run([shutil.which(program) or program, *rest])  # npm's programs are .cmd files on Windows: only which finds them
             if not logged_in(name):
                 return "still not logged in"
     else:

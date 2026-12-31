@@ -12,7 +12,8 @@ the machine (backend()):
             stand between them and your files.
 
 NEURAL_SWARMS_SANDBOX picks: `auto` (the default: the OS sandbox if there is one, else none, with
-a warning), `required` (refuse Claude Code and Codex agents without one) or `off` (never wrap).
+a warning), `required` (refuse Claude Code and Codex agents without one) or `off` (never wrap; at launch
+it also switches off the sandbox of Copilot agents, see copilot.py).
 """
 
 import functools
@@ -24,7 +25,7 @@ from pathlib import Path
 
 from .config import PROJECT
 
-ADAPTERS = ("neuralcode", "claude-agent-acp", "codex-acp", "claude", "codex", "agy")
+ADAPTERS = ("neuralcode", "claude-agent-acp", "codex-acp", "claude", "codex", "agy", "copilot")
 SANDBOXED = ("claude-agent-acp", "codex-acp", "claude", "codex", "agy")  # the ones this module wraps
 ACP = ("claude-agent-acp", "codex-acp")  # the ACP adapters: a home of their own in the run
 
@@ -270,9 +271,11 @@ def codex_config(roots, fenced):
 
 
 def codex_sandbox_args(roots):
-    """`codex exec` flags for Codex's own sandbox, for when nothing of ours fences it."""
+    """`codex exec` flags for Codex's own sandbox, for when nothing of ours fences it. On Windows it has to be told
+    which one, or it only reads: this one needs no setup by an administrator."""
     return ["-s", "workspace-write", "-c", f"sandbox_workspace_write.writable_roots={toml_list(roots)}",
-            "-c", "sandbox_workspace_write.network_access=true"]
+            "-c", "sandbox_workspace_write.network_access=true",
+            *(["-c", 'windows.sandbox="unelevated"'] if sys.platform == "win32" else [])]
 
 
 def wrap(command, name, run, agent_id, write, project=None, hide=(), readable=()):
@@ -328,6 +331,8 @@ def session_settings(name, session, model, effort=None, fenced=True):
     past it, which the harness answers from the grants. The adapter's options are the truth: a value it
     doesn't offer is an error here, not a silent default."""
     options = {o.get("category"): o for o in session.get("configOptions") or []}
+    if name == "copilot":  # it asks before it acts, and the harness answers: never its allow-all
+        return copilot_settings(options, session["sessionId"], model, effort)
     wanted = [("model", model, "model")] + ([("thought_level", effort, "effort")] if effort else [])
     if name in ("claude-agent-acp", "agy"):
         wanted.append(("mode", "default", "permission mode"))
@@ -343,6 +348,21 @@ def session_settings(name, session, model, effort=None, fenced=True):
             raise RuntimeError(f"{name} has no {what} '{value}' (it offers: {', '.join(map(str, offered))})")
         calls.append(("session/set_config_option",
                       {"sessionId": session["sessionId"], "configId": option["id"], "value": value}))
+    return calls
+
+
+def copilot_settings(options, session_id, model, effort):
+    """session_settings for Copilot: its model, its effort if given, and its own allow-all off."""
+    calls = []
+    for category, value, what in (("model", model, "model"), ("thought_level", effort, "effort"),
+                                  ("permissions", "off", "allow-all")):
+        if value is None:
+            continue
+        option = options.get(category)
+        offered = [o.get("value") for o in (option or {}).get("options", [])]
+        if value not in offered:
+            raise RuntimeError(f"copilot has no {what} '{value}' (it offers: {', '.join(map(str, offered)) or 'none'})")
+        calls.append(("session/set_config_option", {"sessionId": session_id, "configId": option["id"], "value": value}))
     return calls
 
 

@@ -17,8 +17,9 @@ from pydantic import ValidationError
 
 from . import providers
 from .config import PROJECT, Caps, SwarmConfig, grants, load, rights, starters, total_budget
+from .copilot import NO_SANDBOX, sandbox_problem
 from .home import COMMANDS
-from .sandbox import SANDBOXED, adapter, check_platform, warning
+from .sandbox import SANDBOXED, adapter, check_platform, mode, warning
 
 
 def validate(config: SwarmConfig, caps: Caps, base: Path | None = Path(".")) -> list[str]:
@@ -62,8 +63,8 @@ def validate(config: SwarmConfig, caps: Caps, base: Path | None = Path(".")) -> 
             problems.append(f"{agent.id}: command '{agent.command[0]}' is not installed")
         elif adapter(agent.command) in SANDBOXED and check_platform():
             problems.append(f"{agent.id}: {check_platform()}")
-        if agent.effort and adapter(agent.command) not in (*SANDBOXED, "neuralcode"):
-            problems.append(f"{agent.id}: effort is only for neural-code, Claude Code and Codex agents")
+        if agent.effort and adapter(agent.command) not in (*SANDBOXED, "neuralcode", "copilot"):
+            problems.append(f"{agent.id}: effort is only for neural-code, Claude Code, Codex and Copilot agents")
         if agent.temperature is not None and adapter(agent.command) != "neuralcode":
             problems.append(f"{agent.id}: temperature is only for neural-code agents (Claude Code and Codex don't let you set it)")
         if agent.prompt_file and base is None:
@@ -258,6 +259,10 @@ def main(args=None):
     print(f"OK: {len(config.agents)} agents, {total_budget(config):,} tokens in total{pool}")
     if any(adapter(a.command) in SANDBOXED for a in [*config.agents, *config.templates]) and warning():
         print(f"note: {warning()}")
+    if any(adapter(a.command) == "copilot" for a in [*config.agents, *config.templates]):
+        said = NO_SANDBOX if mode() == "off" else sandbox_problem()
+        if said:
+            print(f"note: {said}")
 
 
 if __name__ == "__main__":

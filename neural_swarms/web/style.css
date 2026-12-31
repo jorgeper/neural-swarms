@@ -55,7 +55,7 @@ a { color: inherit; text-decoration: none; cursor: pointer; }
 .state.running { color: var(--paper); }
 .state.running::before { background: var(--signal); box-shadow: 0 0 0 0 rgba(255, 106, 61, .6); animation: beat 1.6s infinite; }
 .state.done::before, .state.finished::before { background: var(--ok); }
-.state.error::before, .state.stopped::before { background: var(--bad); }
+.state.error::before, .state.stopped::before, .state.died::before { background: var(--bad); }
 @keyframes beat { 70% { box-shadow: 0 0 0 6px rgba(255, 106, 61, 0); } 100% { box-shadow: 0 0 0 0 rgba(255, 106, 61, 0); } }
 
 /* rich-style progress bar: ━━━━━━━━━━━━ */
