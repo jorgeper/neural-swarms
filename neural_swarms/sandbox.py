@@ -127,7 +127,7 @@ def profile(roots, home_dir, hide=(), readable=(), also=(), files=None):
 """
 
 
-DOC = "https://github.com/avbiswas/neural-swarms/blob/main/docs/sandbox.md"  # how to install a sandbox, on every OS
+DOC = "https://github.com/jorgeper/neural-swarms/blob/main/docs/sandbox.md"  # how to install a sandbox, on every OS
 
 # The bwrap command line, minus the layers: all of / read-only, then the layers on top. /dev and
 # /proc are the host's, bound, not fresh mounts: a new /proc needs its own PID namespace, which

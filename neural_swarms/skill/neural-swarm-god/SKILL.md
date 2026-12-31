@@ -22,8 +22,8 @@ launch it; the harness runs it.
    expands it to the one OpenRouter id it matches). Never invent or "correct"
    an id. Ask only if validate can't place it, or the user named no model.
    **Agents:** if `neural-swarm` isn't installed yet (`command -v neural-swarm`),
-   tell the user to install it (`curl -fsSL https://raw.githubusercontent.com/avbiswas/neural-swarms/main/install.sh | sh`
-   or `uv tool install neural-swarms && neural-swarm init`, or follow `INSTALL.md`) and stop.
+   tell the user to install it (`curl -fsSL https://raw.githubusercontent.com/jorgeper/neural-swarms/main/install.sh | sh`
+   or `uv tool install git+https://github.com/jorgeper/neural-swarms && neural-swarm init`, or follow `INSTALL.md`) and stop.
    Run `neural-swarm providers` to see which agents are configured
    (✓) and the `command` for each. Use what the user asked for; otherwise pick
    from the configured ones. If none is, or the one they want isn't, run

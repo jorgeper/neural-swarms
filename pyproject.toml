@@ -22,9 +22,9 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://avbiswas.github.io/neural-swarms/"
-Repository = "https://github.com/avbiswas/neural-swarms"
-Issues = "https://github.com/avbiswas/neural-swarms/issues"
+Homepage = "https://github.com/jorgeper/neural-swarms"
+Repository = "https://github.com/jorgeper/neural-swarms"
+Issues = "https://github.com/jorgeper/neural-swarms/issues"
 
 [project.scripts]
 neural-swarm = "neural_swarms.swarm:main"
