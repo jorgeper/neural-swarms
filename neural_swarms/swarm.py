@@ -58,6 +58,7 @@ from .sandbox import ACP, SANDBOXED, adapter_env, auth_method, home as adapter_h
 from .sandbox import backend as sandbox_backend
 from .sandbox import codex_sandbox_args
 from .sandbox import mode as sandbox_mode
+from .sandbox import warning as sandbox_warning
 from .sandbox import usage as adapter_usage
 from .sandbox import adapter as adapter_of
 from .sandbox import wrap as sandbox_wrap
@@ -177,6 +178,7 @@ def launch(path, caps=None, text=None, project=None):
     frozen["start"] = starters(config)
     frozen["budget_tokens"] = total_budget(config)  # the whole swarm's
     off = frozen["copilot_unsandboxed"] = sandbox_mode() == "off"  # your choice, for this run and whoever it creates
+    frozen["no_sandbox"] = sandbox_warning()  # why now: the harness may have another environment
     frozen["max_agents"] = caps.max_agents  # spawned agents count too
     frozen["project"] = str(project) if project else None
     if project:  # what it looked like before, to tell what the swarm changed
@@ -1331,6 +1333,7 @@ class PostOffice:
         self.budget = swarm.get("budget_tokens") or sum(a.budget for a in self.agents.values())
         self.operator = run / ".operator"  # steering messages dropped by the user or god agent
         self.warned = self.halted = False  # the whole swarm: 80% used / out of budget
+        self.unpaid = False  # an agent out of budget had mail that would have woken it
         self.changed = asyncio.Event()
         self.turns = set()  # running turn tasks
         if resuming:
@@ -1667,6 +1670,7 @@ class PostOffice:
                                           (sender, client_id)).fetchone():
             return  # already handled
         if reason:
+            self.unpaid = self.unpaid or bool(recipient and recipient.exhausted)
             log(self.db, to if recipient else None, "steer_rejected", client_id=client_id, sender=sender, to=to,
                 reason=reason)
             return
@@ -1920,6 +1924,9 @@ class PostOffice:
             for agent in list(self.agents.values()):
                 if self.halted:
                     break  # out of budget: no new turns, only waiting for the running ones to stop
+                if agent.exhausted:  # the same for one agent, whatever put mail in its inbox
+                    self.unpaid = self.unpaid or any(m["wake"] for m in agent.inbox)
+                    continue
                 if agent.state == "dormant" and any(m["wake"] for m in agent.inbox):
                     batch, agent.inbox = agent.inbox, []
                     agent.state = "starting"
@@ -1934,7 +1941,8 @@ class PostOffice:
                     batch, agent.inbox = agent.inbox, []
                     self.start_turn(agent, self.wake_text(agent, batch), batch)
             busy = any(a.state in ("starting", "busy") for a in self.agents.values())
-            mail = any(m["wake"] for a in self.agents.values() if a.state in ("idle", "dormant") for m in a.inbox)
+            mail = any(m["wake"] for a in self.agents.values() if a.state in ("idle", "dormant") and not a.exhausted
+                       for m in a.inbox)
             if self.halted and not busy:
                 return  # out of budget, and everyone has stopped
             world_busy = self.world and (self.world.calls or time.time() - self.world.last < 2)
@@ -2018,7 +2026,8 @@ async def run_swarm(run_id):
             if bare:  # Claude Code or Codex agents with no OS sandbox around them (Windows, or Linux without bwrap)
                 from .sandbox import warning
 
-                log(db, None, "no_sandbox", agents=bare, reason=warning())
+                why = swarm.get("no_sandbox") or warning() or "no OS sandbox for Claude Code and Codex agents"
+                log(db, None, "no_sandbox", agents=bare, reason=why)
             price_list = prices({a["model"] for a in swarm["agents"] if a.get("adapter") not in (*SANDBOXED, "copilot")})
             log(db, None, "prices", models=price_list)
         office = PostOffice(run, swarm, db, price_list, resuming=resuming, add_budget=add_budget)
@@ -2046,8 +2055,8 @@ async def run_swarm(run_id):
             log(db, None, "project_changes", path=before["path"],
                 added=sorted(set(after) - set(old)), deleted=sorted(set(old) - set(after)),
                 modified=sorted(f for f in set(old) & set(after) if old[f] != after[f]))
-        nobody_could = resuming and not any(a.run_turns for a in office.agents.values()) and any(
-            a.exhausted for a in office.agents.values())
+        nobody_could = resuming and office.unpaid and not any(
+            a.run_turns or a.state == "failed" for a in office.agents.values())
         outcome = "stopped" if stopped else "out of budget" if office.halted or nobody_could else "quiescent"
         log(db, None, "run_done", stopped=stopped, outcome=outcome,
             tokens=sum(a.tokens for a in office.agents.values()), cost=round(spent, 6))

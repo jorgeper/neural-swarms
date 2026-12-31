@@ -114,7 +114,7 @@ function onEvent(e) {
   if (e.type === "swarm_budget_exhausted") { S.cut = e.ts; return touch(); }
   if (e.type === "swarm_budget_warning") { S.warned = e.ts; return touch(); }
 
-  if (e.type === "no_sandbox") for (const n of e.agents || []) S.bare[n] = e.reason;
+  if (e.type === "no_sandbox") for (const n of e.agents || []) S.bare[n] = e.reason || "no sandbox";
 
   if (!e.agent) return touch();  // the harness's own notes (prices, ...): nobody's lane
 

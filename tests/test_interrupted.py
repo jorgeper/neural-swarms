@@ -58,7 +58,7 @@ templates:
   - {{id: helper, command: [copilot, --acp], model: small, budget_tokens: 500, policies: [], prompt: You help.}}
   - {{id: other, command: [claude], model: small, budget_tokens: 500, policies: [], prompt: You help.}}
 agents:
-  - {{id: ann, command: [copilot, --acp], model: small, budget_tokens: {budget}, policies: [all], prompt: "You are Ann. {first}"}}
+  - {{id: ann, command: [{program}], model: small, budget_tokens: {budget}, policies: [all], prompt: "You are Ann. {first}"}}
   - {{id: bob, command: [copilot, --acp], model: small, budget_tokens: 20000, policies: [all], prompt: You are Bob.}}
 """
 
@@ -111,9 +111,9 @@ def engine(tmp_path, monkeypatch):
     class Engine:
         runs, requests = home / "runs", home / "requests"
 
-        def launch(self, first="", budget=10000):
+        def launch(self, first="", budget=10000, program="copilot, --acp"):
             file = tmp_path / "swarm.yaml"
-            file.write_text(SWARM.format(first=first, budget=budget), encoding="utf-8")
+            file.write_text(SWARM.format(first=first, budget=budget, program=program), encoding="utf-8")
             run_id = swarm.launch(file)
             (self.requests / f"{run_id}.json").unlink()  # no supervisor here: these tests start it
             return run_id
@@ -226,6 +226,32 @@ def test_a_little_more_budget_than_nothing_is_not_enough(engine):
     before = len(engine.events(run_id, "turn_start"))
     engine.resume(run_id, ("ann", "go on"), add_budget=100)
     assert len(engine.events(run_id, "turn_start")) == before
+
+
+def test_a_refused_request_does_not_wake_an_agent_that_is_out_of_budget(engine):
+    run_id = engine.launch(budget=1000)
+    engine.run(run_id)
+    engine.add(run_id, "ann", "usage", used=None, session={"prompt_tokens": 1000, "completion_tokens": 0, "cached_tokens": 0}, cost=0)
+    outbox = engine.runs / run_id / "agents" / "ann" / ".outbox"
+    outbox.mkdir(exist_ok=True)
+    (outbox / "left.json").write_text(json.dumps({"id": "left", "spawn": "helper", "name": "late", "task": "say hello"}))
+    before = len(engine.events(run_id, "turn_start"))
+    engine.resume(run_id, ("bob", "go on"))
+    assert engine.events(run_id, "spawn_refused")
+    assert [who for who, _, _ in engine.events(run_id, "turn_start")[before:]] == ["bob"]
+    assert swarm.summary(run_id)["outcome"] == "quiescent"
+
+
+def test_an_agent_that_does_not_start_is_not_blamed_on_anothers_budget(engine, monkeypatch):
+    run_id = engine.launch(budget=1000)
+    engine.run(run_id)
+    engine.add(run_id, "ann", "usage", used=None, session={"prompt_tokens": 1000, "completion_tokens": 0, "cached_tokens": 0}, cost=0)
+
+    async def broken(self, **_):
+        raise RuntimeError("no such program")
+    monkeypatch.setattr(swarm.Agent, "open", broken)
+    engine.resume(run_id, ("bob", "go on"))
+    assert swarm.summary(run_id)["outcome"] == "finished with errors"
 
 
 @pytest.mark.parametrize("supervisor", ["the same", "a new one"])
@@ -353,6 +379,17 @@ def test_the_log_says_that_an_agent_created_later_has_no_sandbox(engine, monkeyp
     engine.run(run_id)
     said = {tuple(d["agents"]): d["reason"] for _, _, d in engine.events(run_id, "no_sandbox")}
     assert "Claude Code" in said[("late",)] and "Copilot" in said[("ann",)]
+
+
+def test_the_log_gives_the_reason_of_the_launch_when_its_supervisor_has_a_sandbox(engine, monkeypatch):
+    monkeypatch.setenv("NEURAL_SWARMS_SANDBOX", "off")
+    run_id = engine.launch(program="claude")
+    monkeypatch.delenv("NEURAL_SWARMS_SANDBOX")
+    monkeypatch.setattr(sandbox, "backend", lambda: "bubblewrap")
+    assert sandbox.warning() is None
+    engine.run(run_id)
+    said = {tuple(d["agents"]): d["reason"] for _, _, d in engine.events(run_id, "no_sandbox")}
+    assert "NEURAL_SWARMS_SANDBOX=off" in said[("ann",)]
 
 
 @pytest.mark.parametrize("fenced", [True, False])
