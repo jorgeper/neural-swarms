@@ -4,10 +4,10 @@ A team of eight that works through the issues the owner has queued: a developer 
 
 | Who | How many | Runs on |
 |---|---|---|
-| `lead` | 1 | Claude |
-| developers, `dev-1` to `dev-3` | 3 | Claude |
+| `lead` | 1 | Claude, on GitHub Copilot |
+| developers, `dev-1` to `dev-3` | 3 | Claude, on GitHub Copilot |
 | reviewers, `reviewer-1`, `reviewer-2` | 2 | Codex: another model's eyes |
-| testers, `tester-1`, `tester-2` | 2 | Claude |
+| testers, `tester-1`, `tester-2` | 2 | Claude, on GitHub Copilot |
 
 Only `lead` starts when the team is put to work. The others sleep, at no cost, until a message wakes them, so a small
 queue wakes few of them. The team stops by itself when the queue is empty, and after four hours at most.
@@ -18,7 +18,7 @@ queue wakes few of them. The team stops by itself when the queue is empty, and a
   "Limits" filled in. It is the only thing the team knows about the project.
 - A `CHANGELOG.md` with a part `## Unreleased`.
 - On the machine: the swarm engine (`d9r engine`), `gh` signed in, and the agent programs this team
-  file names: `claude` and `codex`.
+  file names: `copilot` and `codex`.
 
 ## What it leaves open
 
