@@ -1844,7 +1844,8 @@ class PostOffice:
 
     async def run(self):
         async def open_one(agent):
-            log(self.db, agent.id, "agent_start", model=agent.spec["model"], command=agent.spec["command"])
+            log(self.db, agent.id, "agent_start", model=agent.spec["model"], effort=agent.spec.get("effort"),
+                command=agent.spec["command"])
             try:
                 await asyncio.wait_for(agent.open(), STARTUP_TIMEOUT)
             except Exception as failure:  # noqa: BLE001
@@ -1906,8 +1907,8 @@ class PostOffice:
     async def first_wake(self, agent, batch):
         """A dormant agent's first mail: start (or resume) it, and give it the mail."""
         resuming_agent = bool(agent.saved_session) or (self.resuming and agent.turns > 0)
-        log(self.db, agent.id, "agent_start", model=agent.spec["model"], command=agent.spec["command"],
-            resumed=resuming_agent)
+        log(self.db, agent.id, "agent_start", model=agent.spec["model"], effort=agent.spec.get("effort"),
+            command=agent.spec["command"], resumed=resuming_agent)
         try:
             resumed = await asyncio.wait_for(agent.open(resume_session=agent.saved_session), STARTUP_TIMEOUT)
             if resumed:
@@ -2065,7 +2066,7 @@ def describe(type_, data):
         return f"\033[1;35m▶ resumed{extra}\033[0m"
     if type_ == "agent_start":
         tag = "resumed" if data.get("resumed") else "started"
-        return f"\033[2m{tag} · {data['model']}\033[0m"
+        return f"\033[2m{tag} · {data['model']}" + (f" · {data['effort']}" if data.get("effort") else "") + "\033[0m"
     if type_ == "text":
         return data["text"]
     if type_ == "tool_call":

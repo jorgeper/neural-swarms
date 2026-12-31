@@ -89,6 +89,11 @@ def test_it_starts_sandboxed_in_its_own_home_with_its_model(make):
     assert [c["set"] for c in calls if "set" in c] == [["model", "small"], ["reasoning_effort", "low"], ["allow_all", "off"]]
 
 
+def test_the_log_names_the_model_and_the_effort():
+    assert "small · low" in swarm.describe("agent_start", {"model": "small", "effort": "low"})
+    assert "small\033" in swarm.describe("agent_start", {"model": "small", "effort": None})
+
+
 def test_without_a_network_the_sandbox_refuses_and_not_the_harness(make):
     """A refusal ends Copilot's whole turn, so a command that only looks like network use must not get one."""
     agent = make()
