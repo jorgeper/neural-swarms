@@ -89,3 +89,5 @@ A Copilot agent (`command: [copilot, --acp]`) is kept in by Copilot's own sandbo
 
 - `validate` and `launch` print a note when this Windows doesn't have what Copilot's sandbox needs. Install the newest Windows update.
 - When Windows has it but the sandbox doesn't start a command, `watch`, the run's page and its log say `its sandbox did not run a command`, with Copilot's reason.
+
+**What it costs.** A command starts about 2.5 seconds later than outside the sandbox (measured in December 2026 with Copilot CLI 1.0.129), and later still when several agents work at once. No setting of the sandbox makes a difference worth having.
