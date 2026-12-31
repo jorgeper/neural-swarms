@@ -61,9 +61,8 @@ agents:
 
   - &reviewer
     id: reviewer-1
-    # Another model's eyes on the developers' code. On Windows its sandbox must be 'unelevated': with
-    # 'elevated' it cannot read gh's login. Either way it can write no git state, so a reviewer reads.
-    command: [codex, -c, "windows.sandbox='unelevated'"]
+    # Another model's eyes on the developers' code, on the same program.
+    command: [copilot, --acp]
     model: gpt-6.3-astra
     effort: high
     budget_tokens: 60000000
@@ -79,8 +78,8 @@ agents:
       once, find at most three things that must be fixed, put everything else into one follow-up issue, and
       write no code.
 
-      You read, and do not run: your sandbox lets you use `gh` and read every file, but may refuse
-      `git fetch`, `git checkout` and starting the project. So read the pull request with `gh pr view` and
+      You read, and do not run: change no file, use no `git fetch` or `git checkout`, and do not start the
+      project. Nothing stops you from it but this rule. Read the pull request with `gh pr view` and
       `gh pr diff`, and the whole code as the developer has it in the developer's folder,
       .work/<the developer's name>/, which you must not change. If a command is refused, do not work round it.
   - {<<: *reviewer, id: reviewer-2}

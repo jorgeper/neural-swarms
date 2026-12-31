@@ -6,7 +6,7 @@ A team of eight that works through the issues the owner has queued: a developer 
 |---|---|---|
 | `lead` | 1 | Claude, on GitHub Copilot |
 | developers, `dev-1` to `dev-3` | 3 | Claude, on GitHub Copilot |
-| reviewers, `reviewer-1`, `reviewer-2` | 2 | Codex: another model's eyes |
+| reviewers, `reviewer-1`, `reviewer-2` | 2 | GPT, on GitHub Copilot: another model's eyes |
 | testers, `tester-1`, `tester-2` | 2 | Claude, on GitHub Copilot |
 
 Only `lead` starts when the team is put to work. The others sleep, at no cost, until a message wakes them, so a small
@@ -17,15 +17,15 @@ queue wakes few of them. The team stops by itself when the queue is empty, and a
 - **`d9r.md`**, at the top of the repo, with "Run it", "Check it", "Try a change", "Do not change" and
   "Limits" filled in. It is the only thing the team knows about the project.
 - A `CHANGELOG.md` with a part `## Unreleased`.
-- On the machine: the swarm engine (`d9r engine`), `gh` signed in, and the agent programs this team
-  file names: `copilot` and `codex`.
+- On the machine: the swarm engine (`d9r engine`), `gh` signed in, and the agent program this team
+  file names: `copilot`.
 
 ## What it leaves open
 
 Nothing: it can be started as it is copied. These are worth a look, in `team.yaml`:
 
-- **The models.** Each agent names its program and model. A project with no Codex gives the reviewers
-  another model than the developers' in some other way, or loses the second pair of eyes.
+- **The models.** Each agent names its program and model. The reviewers have another model than
+  the developers: with the same one, the second pair of eyes is lost.
 - **The limits.** 240 minutes and 600 million tokens for one run of the team, at most; each agent has its own share.
 - **The size.** Three developers suit a queue of several issues that do not touch each other.
 
