@@ -327,7 +327,9 @@ def test_codex_settings_use_our_sandbox_only():
 
 # ---------------------------------------------------------------- setup: neural-code is unchanged
 
-def test_setup_neuralcode_as_before(run, tmp_path):
+@pytest.mark.parametrize("engine_home, hidden", [("elsewhere", "run"), (".", ".")], ids=["run outside the home", "run in the home"])
+def test_setup_neuralcode_as_before(run, tmp_path, monkeypatch, engine_home, hidden):
+    monkeypatch.setattr(swarm, "HOME", tmp_path / engine_home)  # not the real one: a team's temp folder is inside it
     program = fake_program(tmp_path / "bin", "neuralcode")
     argv = swarm.setup(run, "me", [str(program), "--acp"], {"write": ["notes", "project"], "network": False}, project=str(tmp_path))
     assert argv == [str(program), "--acp", "--settings", str(run / "settings" / "me.json"), "--home", str(run / "homes" / "me")]
@@ -336,7 +338,7 @@ def test_setup_neuralcode_as_before(run, tmp_path):
         "permissions": {"write_paths": folders, "bash": {"*": "allow"}},
         "sandbox": {"write_paths": folders, "network": False,
                     # the whole run is hidden (all of ~/.neural-swarms, when the run is in there) but the agents' folders (not private) and readable shared ones
-                    "deny_read": [str(run.resolve())], "allow_read": [str(run.resolve() / "agents"), str(run.resolve() / "logs" / "me.stderr")]}}
+                    "deny_read": [str((tmp_path / hidden).resolve())], "allow_read": [str(run.resolve() / "agents"), str(run.resolve() / "logs" / "me.stderr")]}}
     assert (run / "homes" / "me").is_dir() and not (run / "homes" / "me" / "tmp").exists()
 
 
@@ -569,7 +571,7 @@ def test_neuralcode_open_is_as_before(tmp_path, monkeypatch):
     agent, calls = open_agent(tmp_path, "neuralcode", "some/model", {}, monkeypatch)
     assert [c["method"] for c in calls] == ["initialize", "session/new"]  # no set_model, no authenticate
     assert calls[0]["MODEL"] == "some/model"
-    assert calls[0]["HOME"] == os.environ["HOME"]  # its home comes from --home, not from the environment
+    assert calls[0]["HOME"] == os.environ.get("HOME")  # its home comes from --home, not from the environment (PowerShell sets no HOME)
 
 
 def test_neuralcode_still_reads_its_keys_file(tmp_path, monkeypatch):
