@@ -267,3 +267,14 @@ def test_it_is_not_signed_in_when_it_opens_no_session(tmp_path, monkeypatch):
 def test_providers_say_how_to_install_it(monkeypatch):
     monkeypatch.setattr(swarm.providers.shutil, "which", lambda name: None)
     assert "npm install -g @github/copilot" in swarm.providers.unavailable("copilot")
+
+
+def test_signing_in_starts_the_program_that_is_installed(monkeypatch):
+    """npm installs it as copilot.cmd, which Windows does not start by its bare name."""
+    ran, answers = [], iter([False, True])
+    monkeypatch.setattr(swarm.providers.shutil, "which", lambda name: f"C:/npm/{name}.cmd")
+    monkeypatch.setattr(swarm.providers, "logged_in", lambda name: next(answers))
+    monkeypatch.setattr(swarm.providers.sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(swarm.providers.subprocess, "run", lambda command, **more: ran.append(command))
+    assert swarm.providers.add("copilot", {}) is None
+    assert ran == [["C:/npm/copilot.cmd", "login"]]

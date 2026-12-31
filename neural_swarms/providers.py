@@ -133,7 +133,8 @@ def add(name, found, from_env=False):
             if not interactive:
                 return f"not logged in: run `{' '.join(provider['login'])}` in a terminal"
             print(f"{name}: not logged in yet, starting `{' '.join(provider['login'])}`")
-            subprocess.run(provider["login"])
+            program, *rest = provider["login"]
+            subprocess.run([shutil.which(program) or program, *rest])  # npm's programs are .cmd files on Windows: only which finds them
             if not logged_in(name):
                 return "still not logged in"
     else:
