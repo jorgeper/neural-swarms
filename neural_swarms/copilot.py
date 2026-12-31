@@ -1,0 +1,156 @@
+"""GitHub Copilot CLI as a swarm agent: what is its own about it.
+
+It is driven over ACP (`copilot --acp`) by swarm.Agent, on the login it already has. Three things
+differ from the other ACP agents:
+
+  sandbox   Its shell commands run in Copilot's own sandbox, which also works on Windows. By default
+            Copilot may ask to run a command again outside it, and that question looks like any other,
+            so permissions.py cannot refuse it: write_settings() turns it off (allowBypass).
+  tools     The harness's MCP servers run outside that sandbox: they write in the run, where the agent
+            may not. Copilot's questions name a tool without its server, so flags() allows ours by server.
+  tokens    Its totals come at the end of a turn and count from the start of its process: see Meter.
+
+  python -m neural_swarms.copilot        is Copilot logged in? Exit code 0 or 1. No prompt is sent
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+from .github import git_environment
+
+
+def settings(roots, readable=(), hide=(), network=True):
+    """Copilot's settings.json for one agent: its sandbox, on and locked."""
+    # Copilot adds the working directory itself. What is hidden is left out when something in it is granted:
+    # a denied path wins over what is inside it, and what is not granted cannot be reached anyway.
+    granted = [Path(p) for p in [*roots, *readable]]
+    denied = [str(p) for p in hide if not any(g == Path(p) or Path(p) in g.parents for g in granted)]
+    return {"sandbox": {
+        "enabled": True, "allowBypass": False, "sandboxMcpServers": False,
+        "auth": {"git": False, "gh": False},
+        "userPolicy": {
+            "filesystem": {"readwritePaths": [str(p) for p in roots], "readonlyPaths": [str(p) for p in readable],
+                           "deniedPaths": denied},
+            "network": {"allowOutbound": bool(network), "allowLocalNetwork": True}}}}
+
+
+def write_settings(home_dir, roots, readable=(), hide=(), network=True):
+    """Into the agent's home in the run, which is not one of the folders it may write."""
+    folder = Path(home_dir) / ".copilot"
+    folder.mkdir(parents=True, exist_ok=True)
+    (Path(home_dir) / "tmp").mkdir(exist_ok=True)
+    (folder / "settings.json").write_text(json.dumps(settings(roots, readable, hide, network), indent=2), encoding="utf-8")
+
+
+def add_github(home_dir, login, path):
+    """Point the agent's commands at its GitHub login (github.py). Only its commands: Copilot itself asks `gh`
+    who you are, and must find yours. path: the PATH they have otherwise. An agent without a network gets none."""
+    file = Path(home_dir) / ".copilot" / "settings.json"
+    saved = json.loads(file.read_text(encoding="utf-8"))
+    policy = saved["sandbox"]["userPolicy"]
+    if not policy["network"]["allowOutbound"]:
+        return {}
+    folder = login(home_dir)
+    if not folder:
+        return {}
+    files = policy["filesystem"]
+    files["readonlyPaths"] = [*(p for p in files["readonlyPaths"] if p != str(folder)), str(folder)]
+    saved["env"] = {"PATH": str(folder / "bin") + os.pathsep + path}
+    file.write_text(json.dumps(saved, indent=2), encoding="utf-8")
+    return git_environment(folder)
+
+
+def environment(home_dir):
+    scratch = str(Path(home_dir) / "tmp")  # Copilot's sandbox lets a command write the temp folder: one of its own
+    return {"COPILOT_HOME": str(Path(home_dir) / ".copilot"), "TMPDIR": scratch, "TEMP": scratch, "TMP": scratch,
+            "COPILOT_AUTO_UPDATE": "false"}
+
+
+def author(folder):
+    """Who commits in this folder, for git in the sandbox: it cannot read your own git settings there."""
+    env = {}
+    for key, names in (("user.name", ("GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME")), ("user.email", ("GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"))):
+        try:
+            value = subprocess.run(["git", "config", key], cwd=folder, capture_output=True, text=True, encoding="utf-8").stdout.strip()
+        except OSError:  # no git here
+            return {}
+        env |= {name: os.environ.get(name) or value for name in names if os.environ.get(name) or value}
+    return env
+
+
+def flags(world=None):
+    """--sandbox: commands fail when the sandbox cannot run here, instead of running without it."""
+    return ["--sandbox", "--disable-builtin-mcps", "--allow-tool=swarm", *([f"--allow-tool={world}"] if world else [])]
+
+
+class Meter:
+    """The tokens of one agent, in neural-code's keys (prompt includes cached).
+
+    At the end of a turn Copilot says what its process used since it started: exact, and it replaces what
+    was there. During a turn it only says, after each model call, how large the context is: that is about
+    what the call cost, so it is added up, and the budget holds before the turn ends."""
+
+    def __init__(self, before=None):
+        self.before = {k: int((before or {}).get(k) or 0) for k in ("prompt_tokens", "completion_tokens", "cached_tokens")}
+        self.process, self.estimate = dict.fromkeys(self.before, 0), 0
+
+    def total(self):
+        both = {k: self.before[k] + self.process[k] for k in self.before}
+        both["prompt_tokens"] += self.estimate
+        return both
+
+    def model_call(self, context):
+        self.estimate += context
+        return self.total()
+
+    def turn_ended(self, usage):
+        shown = self.process["prompt_tokens"] + self.process["completion_tokens"] + self.estimate
+        self.process = {"prompt_tokens": usage.get("inputTokens") or 0, "completion_tokens": usage.get("outputTokens") or 0,
+                        "cached_tokens": usage.get("cachedReadTokens") or 0}
+        self.estimate = 0
+        # A call that was cut off is not in Copilot's totals, but it was made: the count never goes down.
+        self.before["prompt_tokens"] += max(0, shown - self.process["prompt_tokens"] - self.process["completion_tokens"])
+        return self.total()
+
+
+def logged_in(wait=25):
+    """Does Copilot open a session? It refuses without a login."""
+    program = shutil.which("copilot")
+    if not program:
+        return False
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        proc = subprocess.Popen([program, "--acp", "--disable-builtin-mcps"], cwd=folder, stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
+                                env={**os.environ, "COPILOT_HOME": folder})
+        def stop():
+            if os.name == "nt":  # copilot.cmd starts others: end them all
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+            else:
+                proc.kill()
+        timer = threading.Timer(wait, stop)
+        timer.start()
+        try:
+            for number, (method, params) in enumerate((("initialize", {"protocolVersion": 1, "clientCapabilities": {}}),
+                                                       ("session/new", {"cwd": folder, "mcpServers": []})), 1):
+                proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": number, "method": method, "params": params}) + "\n")
+                proc.stdin.flush()
+                answer = next((m for m in map(json.loads, proc.stdout) if m.get("id") == number and "method" not in m), {})
+                if "result" not in answer:
+                    return False
+            return True
+        except (OSError, ValueError):
+            return False
+        finally:
+            timer.cancel()
+            stop()
+            proc.wait()
+
+
+if __name__ == "__main__":
+    sys.exit(0 if logged_in() else 1)

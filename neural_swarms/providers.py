@@ -45,6 +45,10 @@ PROVIDERS = {
     "agy": {"program": "agy", "command": "[agy, acp]",
             "status": ["agy", "login", "--status"], "login": ["agy", "login"],
             "install": "https://antigravity.google"},
+    # It has no command that says whether it is logged in: opening a session does (see copilot.logged_in).
+    "copilot": {"program": "copilot", "command": "[copilot, --acp]",
+                "status": [sys.executable, "-m", "neural_swarms.copilot"], "login": ["copilot", "login"],
+                "install": "npm install -g @github/copilot"},
 }
 BY_PROGRAM = {p["program"]: name for name, p in PROVIDERS.items()}
 

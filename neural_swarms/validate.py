@@ -62,8 +62,8 @@ def validate(config: SwarmConfig, caps: Caps, base: Path | None = Path(".")) -> 
             problems.append(f"{agent.id}: command '{agent.command[0]}' is not installed")
         elif adapter(agent.command) in SANDBOXED and check_platform():
             problems.append(f"{agent.id}: {check_platform()}")
-        if agent.effort and adapter(agent.command) not in (*SANDBOXED, "neuralcode"):
-            problems.append(f"{agent.id}: effort is only for neural-code, Claude Code and Codex agents")
+        if agent.effort and adapter(agent.command) not in (*SANDBOXED, "neuralcode", "copilot"):
+            problems.append(f"{agent.id}: effort is only for neural-code, Claude Code, Codex and Copilot agents")
         if agent.temperature is not None and adapter(agent.command) != "neuralcode":
             problems.append(f"{agent.id}: temperature is only for neural-code agents (Claude Code and Codex don't let you set it)")
         if agent.prompt_file and base is None:

@@ -198,6 +198,7 @@ Without one (Windows, Linux without bubblewrap, or a container that won't let it
 | Claude Code over ACP | `[claude-agent-acp]` | `ANTHROPIC_API_KEY` |
 | Codex over ACP | `[codex-acp]` | `OPENAI_API_KEY` |
 | Antigravity (`agy`) over ACP | `[agy, acp]` | your Google login |
+| GitHub Copilot over ACP | `[copilot, --acp]` | your Copilot login. Its commands run in Copilot's own sandbox, also on Windows |
 
 Set up the ones you want before you launch:
 
@@ -208,6 +209,21 @@ neural-swarm providers remove codex       # forget one, and its key
 ```
 
 For the CLIs this checks that you're logged in, and starts the login if you aren't. On a machine with no browser (a server, a container), run `claude setup-token` somewhere you can log in and set the token it prints as `CLAUDE_CODE_OAUTH_TOKEN` where the harness runs; it still counts against your plan. For the ACP versions it asks for the API key and saves it in `~/.neural-swarms/providers.json`. The file isn't encrypted, but only your user can read it, and the sandbox (where there is one) keeps agents out of it. Each agent only gets its own provider's key from there. `validate` and `launch` refuse a swarm that uses a provider you haven't set up.
+
+#### GitHub for Copilot agents (Windows)
+
+Copilot's sandbox keeps an agent from the login your own `gh` has. Give it one through a GitHub App of yours:
+
+1. At [github.com/settings/apps](https://github.com/settings/apps) make an app with "Enable Device Flow" and "Expire user authorization tokens" on, and no webhook. Give it only the repository permissions your agents need (Contents, Issues, Pull requests), and install it only on the repos they work in. It needs no client secret and no private key.
+2. Log in, once. The client id is kept in `~/.neural-swarms/github.json`:
+
+```bash
+neural-swarm github login --client-id <id>
+neural-swarm github status                # who, until when, and which repos
+neural-swarm github logout
+```
+
+From then on every Copilot agent with a network can use `gh` and `git` with it. The tokens are in Windows Credential Manager, which its sandbox closes to the agent. The agent gets one token, for some hours at most; the harness renews it, and takes it away when the run ends. An agent can read that token and acts as you with it: what the app may do, and where, is the limit.
 
 **Through their CLIs**, Claude Code and Codex use the login you already have, and count against your plan's usage limits. The harness runs `claude -p` or `codex exec` once per turn and resumes the same session each time. Your own Claude Code user settings and Codex config are left out.
 

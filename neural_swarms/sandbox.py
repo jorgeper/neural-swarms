@@ -24,7 +24,7 @@ from pathlib import Path
 
 from .config import PROJECT
 
-ADAPTERS = ("neuralcode", "claude-agent-acp", "codex-acp", "claude", "codex", "agy")
+ADAPTERS = ("neuralcode", "claude-agent-acp", "codex-acp", "claude", "codex", "agy", "copilot")
 SANDBOXED = ("claude-agent-acp", "codex-acp", "claude", "codex", "agy")  # the ones this module wraps
 ACP = ("claude-agent-acp", "codex-acp")  # the ACP adapters: a home of their own in the run
 
@@ -328,6 +328,8 @@ def session_settings(name, session, model, effort=None, fenced=True):
     past it, which the harness answers from the grants. The adapter's options are the truth: a value it
     doesn't offer is an error here, not a silent default."""
     options = {o.get("category"): o for o in session.get("configOptions") or []}
+    if name == "copilot":  # it asks before it acts, and the harness answers: never its allow-all
+        return copilot_settings(options, session["sessionId"], model, effort)
     wanted = [("model", model, "model")] + ([("thought_level", effort, "effort")] if effort else [])
     if name in ("claude-agent-acp", "agy"):
         wanted.append(("mode", "default", "permission mode"))
@@ -343,6 +345,21 @@ def session_settings(name, session, model, effort=None, fenced=True):
             raise RuntimeError(f"{name} has no {what} '{value}' (it offers: {', '.join(map(str, offered))})")
         calls.append(("session/set_config_option",
                       {"sessionId": session["sessionId"], "configId": option["id"], "value": value}))
+    return calls
+
+
+def copilot_settings(options, session_id, model, effort):
+    """session_settings for Copilot: its model, its effort if given, and its own allow-all off."""
+    calls = []
+    for category, value, what in (("model", model, "model"), ("thought_level", effort, "effort"),
+                                  ("permissions", "off", "allow-all")):
+        if value is None:
+            continue
+        option = options.get(category)
+        offered = [o.get("value") for o in (option or {}).get("options", [])]
+        if value not in offered:
+            raise RuntimeError(f"copilot has no {what} '{value}' (it offers: {', '.join(map(str, offered)) or 'none'})")
+        calls.append(("session/set_config_option", {"sessionId": session_id, "configId": option["id"], "value": value}))
     return calls
 
 
