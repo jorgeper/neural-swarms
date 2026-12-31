@@ -129,6 +129,7 @@ a { color: inherit; text-decoration: none; cursor: pointer; }
 .page { max-width: 1120px; margin: 0 auto; padding: 36px 36px 80px; animation: rise .25s ease; }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
 .goal { font: 15px/1.65 var(--mono); color: var(--paper); margin: 0; max-width: 92ch; }
+.bare { font: 12px/1.6 var(--mono); color: var(--warn); margin: 14px 18px 0; max-width: 110ch; }
 
 /* ---------------------------------------------------------------- timeline */
 .tl-panel { padding: 26px 22px 14px; }

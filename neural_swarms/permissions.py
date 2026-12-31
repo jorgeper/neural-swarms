@@ -46,13 +46,14 @@ NETWORK_PATTERNS = [
 NETWORK = re.compile("|".join(f"(?:{p})" for p in NETWORK_PATTERNS), re.I)
 
 
-def decide(params, cwd, roots, network, world=None, sealed=False):
+def decide(params, cwd, roots, network, world=None, sealed=False, fenced=True):
     """May the agent do this? -> (allowed, why).
 
     params: the request's params (or just its toolCall). cwd: the session's working folder.
     roots: the folders the agent may write. network: whether its grant has network.
     world: the swarm's environment, if it has one: its tools are there to be used.
-    sealed: its commands run in a sandbox that also keeps them from the network (Copilot's)."""
+    sealed: its commands run in a sandbox that also keeps them from the network (Copilot's).
+    fenced: there is a sandbox around it. That changes only what the answer says, never the answer."""
     call = params.get("toolCall", params)
     if call.get("name") == "call_mcp_tool" and isinstance(call.get("rawInput"), dict):
         server, tool = call["rawInput"].get("ServerName"), call["rawInput"].get("ToolName")
@@ -74,7 +75,7 @@ def decide(params, cwd, roots, network, world=None, sealed=False):
     if kind in EDITS:
         return writable(call, cwd, roots, kind)
     if kind == "execute":
-        return runnable(call, network, sealed)
+        return runnable(call, network, sealed, fenced)
     if kind == "fetch":
         return (True, "fetch, and the agent has network") if network else (False, "fetch needs the network grant")
     return False, f"unrecognised request (kind {kind!r}): refused"
@@ -150,8 +151,8 @@ def command_of(call):
     return None
 
 
-def runnable(call, network, sealed=False):
-    """execute: the OS sandbox fences what a command can write. Network is refused by its text, unless the
+def runnable(call, network, sealed=False, fenced=True):
+    """execute: the OS sandbox, if there is one, fences what a command can write. Network is refused by its text, unless the
     sandbox does it: that is surer, and Copilot ends its whole turn at a refusal."""
     if network:
         return True, "run, and the agent has network"
@@ -163,7 +164,7 @@ def runnable(call, network, sealed=False):
     hit = NETWORK.search(command)
     if hit:
         return False, f"run: looks like network use ({hit.group().strip()!r}) and the agent has no network grant"
-    return True, "run: a local command; the OS sandbox limits its writes"
+    return True, "run: a local command; " + ("the OS sandbox limits its writes" if fenced else "judged by its text only")
 
 
 def choose(options, allow):
@@ -176,10 +177,10 @@ def choose(options, allow):
     return None
 
 
-def respond(params, cwd, roots, network, world=None, sealed=False):
+def respond(params, cwd, roots, network, world=None, sealed=False, fenced=True):
     """The whole answer: (the JSON-RPC result, what to log). No safe option: `cancelled`."""
     call = params.get("toolCall", params)
-    allow, why = decide(params, cwd, roots, network, world, sealed)
+    allow, why = decide(params, cwd, roots, network, world, sealed, fenced)
     option = choose(params.get("options"), allow)
     if option is None:
         outcome = {"outcome": "cancelled"}

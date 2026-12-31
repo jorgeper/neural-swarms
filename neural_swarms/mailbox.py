@@ -104,7 +104,7 @@ def approve(args, call):
     name, given = str(call.get("tool_name") or ""), call.get("input")
     given = given if isinstance(given, dict) else {}
     request = {"title": name, "rawInput": given}
-    allow, why = decide(request, args.cwd, args.roots, args.network)
+    allow, why = decide(request, args.cwd, args.roots, args.network, fenced=not args.unfenced)
     with open(args.outbox.parent / ".permissions.jsonl", "a") as log:
         log.write(json.dumps({"title": name, "kind": kind_of(request), "decision": "allow" if allow else "deny",
                               "reason": why, "input": given}) + "\n")
@@ -214,6 +214,7 @@ def main():
     parser.add_argument("--roots", type=lambda s: [r for r in s.split(os.pathsep) if r])  # folders it may write
     parser.add_argument("--cwd", default=".")
     parser.add_argument("--network", action="store_true")
+    parser.add_argument("--unfenced", action="store_true")  # no OS sandbox around it
     args = parser.parse_args()
 
     for line in sys.stdin:

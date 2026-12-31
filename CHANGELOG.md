@@ -8,6 +8,9 @@ What changed in this version of neural-swarms, newest first.
 - `NEURAL_SWARMS_SANDBOX=off` at launch also switches off the sandbox of GitHub Copilot agents, which makes their commands faster. Without it their sandbox stays on. What you lose is in [docs/sandbox.md](docs/sandbox.md#without-the-sandbox).
 - A run says why it ended, also when its process was ended from outside: in its `harness.log`, in `watch` and `wait`, and on its page. Such a run no longer shows as running, and can be resumed.
 - `neural-swarm up` follows the runs that are still going, and closes those that were cut off.
+- After a run was cut off in the middle of a turn, `resume` goes on from the tokens it had used by then. They no longer drop out of the count, and an agent or a swarm that was out of budget stays so until you give `--add-budget`.
+- A run whose resume was cut off while it started no longer shows as resuming for ever: it says how it ended, and can be resumed again. While a run goes on after a resume, `show` and `wait` no longer give the reason why it ended before.
+- The overview of a run says which agents have no sandbox, and the log no longer says that the OS sandbox limits a command where there is none.
 - `neural-swarm stop` no longer ends another program that has the process number of a run that is long over.
 - A Codex agent can write its folders on native Windows. It could only read there.
 - The tokens of a Codex agent are counted once. Every turn added the whole session again, so the agent was stopped as out of budget long before it was. A run from before this counts right from its next turn, when you resume it.

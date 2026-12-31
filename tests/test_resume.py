@@ -293,7 +293,7 @@ def test_codex_tokens_are_its_threads_own_total(tmp_path, monkeypatch):
     config = json.loads((run / "swarm.json").read_text()) | {"grants": {"coder": {"send": [], "write": []}}}
     db = swarm.open_db("codex-total")
 
-    def activate(*prompts, resuming=True):
+    def activate(*prompts, resuming=True, saved=True):
         """One activation of the swarm, with these turns: what it has counted at the end."""
         office = swarm.PostOffice(run, config, db, resuming=resuming)
         agent = office.agents["coder"]
@@ -305,7 +305,8 @@ def test_codex_tokens_are_its_threads_own_total(tmp_path, monkeypatch):
             await agent.close()
 
         asyncio.run(go())
-        office.save_state()
+        if saved:
+            office.save_state()
         assert agent.tokens == agent.usage["prompt_tokens"] + agent.usage["completion_tokens"]
         return agent.usage
 
@@ -317,6 +318,9 @@ def test_codex_tokens_are_its_threads_own_total(tmp_path, monkeypatch):
     # a new thread counts from zero: what the first one used stays counted, also after another resume
     assert activate("THREAD_IS_GONE", "seven") == total(7)
     assert activate("eight") == total(8)
+    # cut off before its state was saved: the count comes from the log, and nothing is added twice
+    assert activate("nine", saved=False) == total(9)
+    assert activate("ten") == total(10)
     db.close()
 
 
