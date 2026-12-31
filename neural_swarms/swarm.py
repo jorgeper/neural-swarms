@@ -1039,8 +1039,8 @@ class CodexAgent(ClaudeAgent):
     The first turn starts a thread, later ones `exec resume` it. Codex's own sandbox can't nest
     inside ours, so it runs with none and never asks (our OS sandbox is the fence: it writes
     only its grants and ~/.codex). Your Codex config is ignored, so none of your MCP servers or
-    hooks come along: only the swarm's mailbox. Usage arrives at the end of each turn; on a
-    subscription it costs no money."""
+    hooks come along: only the swarm's mailbox. Usage arrives at the end of each turn, as the
+    thread's total so far; on a subscription it costs no money."""
 
     async def open(self, resume_session=None):
         await super().open(resume_session=resume_session)
@@ -1075,6 +1075,8 @@ class CodexAgent(ClaudeAgent):
                 continue
             kind = event.get("type")
             if kind == "thread.started":
+                if event.get("thread_id") != self.session:  # a new thread counts from zero
+                    self._prior_usage = dict(self.usage)
                 self.session = event.get("thread_id")
             elif kind == "item.started" or kind == "item.completed":
                 self.on_item(kind, event.get("item") or {})
@@ -1113,10 +1115,12 @@ class CodexAgent(ClaudeAgent):
                 output=str(output)[:2000])
 
     def count_turn(self, use):
-        cached = use.get("cached_input_tokens") or 0
-        self.usage["prompt_tokens"] += use.get("input_tokens") or 0
-        self.usage["cached_tokens"] += cached
-        self.usage["completion_tokens"] += (use.get("output_tokens") or 0) + (use.get("reasoning_output_tokens") or 0)
+        """`use` is the thread's total, not the turn's. Its output includes the reasoning."""
+        if not use:
+            return
+        for key, name in (("prompt_tokens", "input_tokens"), ("cached_tokens", "cached_input_tokens"),
+                          ("completion_tokens", "output_tokens")):
+            self.usage[key] = self._prior_usage[key] + (use.get(name) or 0)
         self.tokens = self.usage["prompt_tokens"] + self.usage["completion_tokens"]
         log(self.db, self.id, "usage", used=None, session=dict(self.usage), cost=0.0)
         self.on_tokens()
@@ -1342,7 +1346,10 @@ class PostOffice:
             agent.saved_session = st.get("session")
             agent.turns = int(st.get("turns") or 0)
             agent.usage = dict(st.get("usage") or {})
-            agent._prior_usage = {k: int(agent.usage.get(k) or 0) for k in agent._prior_usage}
+            prior = agent.usage
+            if isinstance(agent, CodexAgent) and agent.saved_session:  # its thread's total comes on top
+                prior = st.get("prior_usage") or {}
+            agent._prior_usage = {k: int(prior.get(k) or 0) for k in agent._prior_usage}
             agent.tokens = (agent.usage.get("prompt_tokens", 0) + agent.usage.get("completion_tokens", 0)
                             if agent.usage else int(st.get("tokens") or 0))
             agent.cost = float(st.get("cost") or 0.0)
@@ -1374,6 +1381,7 @@ class PostOffice:
             entry = {
                 "session": getattr(a, "session", None) or a.saved_session,
                 "turns": a.turns, "tokens": a.tokens, "usage": a.usage, "cost": round(a.cost, 6),
+                "prior_usage": a._prior_usage,
                 "budget": a.budget, "spawned": a.spawned, "children": a.children,
                 "warned": a.warned, "exhausted": a.exhausted, "state": a.state,
             }

@@ -123,10 +123,17 @@ with open(calls, "a") as f:
     f.write(json.dumps({"args": sys.argv[1:]}) + "\n")
 def out(e): print(json.dumps(e), flush=True)
 resumed = "resume" in sys.argv
-if not resumed:
-    out({"type": "thread.started", "thread_id": "thread-codex-99"})
+thread = sys.argv[sys.argv.index("resume") + 1] if resumed else "thread-codex-99"
+if "THREAD_IS_GONE" in sys.argv[-1]:
+    thread = "thread-codex-100"
+out({"type": "thread.started", "thread_id": thread})
 out({"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": f"CODEX_RESUMED={resumed}"}})
-out({"type": "turn.completed", "usage": {"input_tokens": 80, "cached_input_tokens": 0, "output_tokens": 20}})
+with open(calls + "." + thread, "a+") as f:  # like the real one: the thread's total so far, reasoning within the output
+    f.write("x")
+    f.seek(0)
+    turns = len(f.read())
+out({"type": "turn.completed", "usage": {"input_tokens": 80 * turns, "cached_input_tokens": 50 * turns,
+                                         "output_tokens": 20 * turns, "reasoning_output_tokens": 5 * turns}})
 '''
 
 
@@ -259,7 +266,7 @@ def test_codex_cli_resume_uses_saved_thread_id(tmp_path, monkeypatch):
     calls = tmp_path / "codex-calls.jsonl"
     monkeypatch.setenv("FAKE_CODEX_CALLS", str(calls))
     run, _ = setup_env(tmp_path, monkeypatch, "res-codex", [
-        {"id": "coder", "command": [codex_bin], "adapter": "codex", "model": "o3",
+        {"id": "coder", "command": [sys.executable, codex_bin], "adapter": "codex", "model": "o3",
          "budget_tokens": 50000, "prompt": "initial task"},
     ])
     asyncio.run(swarm.run_swarm("res-codex"))
@@ -274,6 +281,43 @@ def test_codex_cli_resume_uses_saved_thread_id(tmp_path, monkeypatch):
     assert seen[1]["args"][idx + 1] == "thread-codex-99"
     state = json.loads((run / "state.json").read_text())
     assert state["agents"]["coder"]["tokens"] == 200  # 100 + 100
+
+
+def test_codex_tokens_are_its_threads_own_total(tmp_path, monkeypatch):
+    codex_bin = make_script(tmp_path, "codex", FAKE_CODEX_RESUME)
+    monkeypatch.setenv("FAKE_CODEX_CALLS", str(tmp_path / "codex-calls.jsonl"))
+    run, _ = setup_env(tmp_path, monkeypatch, "codex-total", [
+        {"id": "coder", "command": [sys.executable, codex_bin], "adapter": "codex", "model": "o3",
+         "budget_tokens": 50000, "prompt": "initial task"},
+    ])
+    config = json.loads((run / "swarm.json").read_text()) | {"grants": {"coder": {"send": [], "write": []}}}
+    db = swarm.open_db("codex-total")
+
+    def activate(*prompts, resuming=True):
+        """One activation of the swarm, with these turns: what it has counted at the end."""
+        office = swarm.PostOffice(run, config, db, resuming=resuming)
+        agent = office.agents["coder"]
+
+        async def go():
+            await agent.open(resume_session=agent.saved_session)
+            for prompt in prompts:
+                await agent.prompt(prompt)
+            await agent.close()
+
+        asyncio.run(go())
+        office.save_state()
+        assert agent.tokens == agent.usage["prompt_tokens"] + agent.usage["completion_tokens"]
+        return agent.usage
+
+    def total(turns):
+        return {"prompt_tokens": 80 * turns, "cached_tokens": 50 * turns, "completion_tokens": 20 * turns}
+
+    assert activate("one", "two", "three", resuming=False) == total(3)
+    assert activate("four", "five") == total(5)
+    # a new thread counts from zero: what the first one used stays counted, also after another resume
+    assert activate("THREAD_IS_GONE", "seven") == total(7)
+    assert activate("eight") == total(8)
+    db.close()
 
 
 def test_resumed_agent_can_wake_teammate_with_its_saved_session(tmp_path, monkeypatch):

@@ -10,3 +10,4 @@ What changed in this version of neural-swarms, newest first.
 - `neural-swarm up` follows the runs that are still going, and closes those that were cut off.
 - `neural-swarm stop` no longer ends another program that has the process number of a run that is long over.
 - A Codex agent can write its folders on native Windows. It could only read there.
+- The tokens of a Codex agent are counted once. Every turn added the whole session again, so the agent was stopped as out of budget long before it was. A run from before this counts right from its next turn, when you resume it.
