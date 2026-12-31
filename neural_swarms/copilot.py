@@ -85,9 +85,11 @@ def author(folder):
     return env
 
 
-def flags(world=None):
-    """--sandbox: commands fail when the sandbox cannot run here, instead of running without it."""
-    return ["--sandbox", "--disable-builtin-mcps", "--allow-tool=swarm", *([f"--allow-tool={world}"] if world else [])]
+def flags(world=None, network=True):
+    """--sandbox: commands fail when the sandbox cannot run here, instead of running without it.
+    Without a network its own web tool, which is not a command, is not there."""
+    return ["--sandbox", "--disable-builtin-mcps", "--allow-tool=swarm", *([f"--allow-tool={world}"] if world else []),
+            *([] if network else ["--excluded-tools=web_fetch"])]
 
 
 class Meter:

@@ -270,9 +270,11 @@ def codex_config(roots, fenced):
 
 
 def codex_sandbox_args(roots):
-    """`codex exec` flags for Codex's own sandbox, for when nothing of ours fences it."""
+    """`codex exec` flags for Codex's own sandbox, for when nothing of ours fences it. On Windows it has to be told
+    which one, or it only reads: this one needs no setup by an administrator."""
     return ["-s", "workspace-write", "-c", f"sandbox_workspace_write.writable_roots={toml_list(roots)}",
-            "-c", "sandbox_workspace_write.network_access=true"]
+            "-c", "sandbox_workspace_write.network_access=true",
+            *(["-c", 'windows.sandbox="unelevated"'] if sys.platform == "win32" else [])]
 
 
 def wrap(command, name, run, agent_id, write, project=None, hide=(), readable=()):

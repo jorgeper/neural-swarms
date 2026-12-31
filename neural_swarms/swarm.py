@@ -620,7 +620,7 @@ class Agent:
         # the sandbox by now); a run frozen before that was recorded has only neural-code's plain command
         self.kind, self.counted = kind, 0.0
         if kind == "copilot":
-            command += copilot.flags(self.world)
+            command += copilot.flags(self.world, self.grants.get("network", True))
             env = {**agent_env(), **copilot.environment(adapter_home(self.run, self.id)), **copilot.author(self.cwd)}
             try:
                 env |= await asyncio.to_thread(copilot.add_github, adapter_home(self.run, self.id), github.give, env["PATH"])
@@ -796,7 +796,8 @@ class Agent:
                 self.flush()
                 # roots: the same folders its OS sandbox lets it write
                 roots = write_roots(self.run, self.id, self.grants.get("write", []), self.spec.get("cwd"))
-                result, what = respond(message["params"], self.cwd, roots, self.grants.get("network", False), self.world)
+                result, what = respond(message["params"], self.cwd, roots, self.grants.get("network", False), self.world,
+                                       sealed=getattr(self, "kind", None) == "copilot")
                 log(self.db, self.id, "permission", **what)
                 self.send({"id": message["id"], "result": result})
 

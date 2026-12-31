@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from neural_swarms import copilot, sandbox, swarm, validate
+from neural_swarms import copilot, permissions, sandbox, swarm, validate
 from neural_swarms.swarm import Agent, agent_for
 
 FAKE = r'''
@@ -87,6 +87,19 @@ def test_it_starts_sandboxed_in_its_own_home_with_its_model(make):
     assert calls[0]["argv"] == ["--acp", "--sandbox", "--disable-builtin-mcps", "--allow-tool=swarm", "--allow-tool=board"]
     assert Path(calls[0]["home"]) == sandbox.home(make.run, "me") / ".copilot"
     assert [c["set"] for c in calls if "set" in c] == [["model", "small"], ["reasoning_effort", "low"], ["allow_all", "off"]]
+
+
+def test_without_a_network_the_sandbox_refuses_and_not_the_harness(make):
+    """A refusal ends Copilot's whole turn, so a command that only looks like network use must not get one."""
+    agent = make()
+    agent.grants = {"network": False}
+    turns(agent, 1)
+    assert "--excluded-tools=web_fetch" in make.calls()[0]["argv"]
+    call = {"toolCall": {"kind": "execute", "rawInput": {"command": "curl https://example.com"}}}
+    assert permissions.decide(call, ".", [], False)[0] is False
+    assert permissions.decide(call, ".", [], False, sealed=True)[0] is True
+    fetch = {"toolCall": {"kind": "fetch", "rawInput": {"url": "https://example.com"}}}
+    assert permissions.decide(fetch, ".", [], False, sealed=True)[0] is False
 
 
 def test_a_model_it_does_not_offer_is_refused(make):
