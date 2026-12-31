@@ -7,11 +7,11 @@ Instructions for a coding agent (Claude Code, Codex, Antigravity, Cursor, neural
 1. **Install the `neural-swarm` CLI** if `command -v neural-swarm` is missing:
    - Prefer `uv`:
      ```sh
-     uv tool install --upgrade neural-swarms || uv tool install --upgrade git+https://github.com/avbiswas/neural-swarms
+     uv tool install --upgrade git+https://github.com/jorgeper/neural-swarms
      ```
    - If `uv` is not installed, check for `pipx`:
      ```sh
-     pipx install neural-swarms || pipx install git+https://github.com/avbiswas/neural-swarms
+     pipx install git+https://github.com/jorgeper/neural-swarms
      ```
    - If neither `uv` nor `pipx` is installed, install `uv` first (`curl -fsSL https://astral.sh/uv/install.sh | sh`, then add `$HOME/.local/bin` to `PATH`) and run the `uv tool install` command above.
    - Verify `neural-swarm --help` succeeds.

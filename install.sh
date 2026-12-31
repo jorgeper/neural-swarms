@@ -1,6 +1,6 @@
 #!/bin/sh
 # One-line installer for neural-swarms:
-#   curl -fsSL https://avbiswas.github.io/neural-swarms/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/jorgeper/neural-swarms/main/install.sh | sh
 set -eu
 
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
@@ -12,9 +12,7 @@ if ! command -v uv >/dev/null 2>&1; then
 fi
 
 echo "Installing neural-swarms..."
-if ! uv tool install --upgrade neural-swarms 2>/dev/null; then
-  uv tool install --upgrade git+https://github.com/avbiswas/neural-swarms
-fi
+uv tool install --upgrade git+https://github.com/jorgeper/neural-swarms
 
 echo "Initializing neural-swarms..."
 neural-swarm init

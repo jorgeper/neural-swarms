@@ -1,6 +1,6 @@
 # neural-swarms
 
-**[Quickstart & Docs](https://avbiswas.github.io/neural-swarms/)** · **[PyPI](https://pypi.org/project/neural-swarms/)**
+Based on [neural-swarms](https://github.com/avbiswas/neural-swarms) by Avishek Biswas, and developed on its own here: issues and pull requests about this version belong in [jorgeper/neural-swarms](https://github.com/jorgeper/neural-swarms). The [original's docs](https://avbiswas.github.io/neural-swarms/) and its package on PyPI are of the original.
 
 Any coding agent can read the `neural-swarm-god` skill and launch a swarm!
 
@@ -14,25 +14,25 @@ Built step by step for a video on [Neural Breakdown with AVB](https://www.youtub
 
 **Option 1 — Paste into your coding agent** (Claude Code, Codex, Antigravity, Cursor):
 
-> Install neural-swarms for me: https://avbiswas.github.io/neural-swarms/install.md
+> Install neural-swarms for me: https://raw.githubusercontent.com/jorgeper/neural-swarms/main/INSTALL.md
 
 Or install the skill directly via [skills.sh](https://skills.sh):
 
 ```bash
-npx skills add avbiswas/neural-swarms
+npx skills add jorgeper/neural-swarms
 ```
 
 **Option 2 — One-line terminal install** (macOS / Linux):
 
 ```bash
-curl -fsSL https://avbiswas.github.io/neural-swarms/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/jorgeper/neural-swarms/main/install.sh | sh
 ```
 
 **Option 3 — With `uv` directly:**
 
 ```bash
-uv tool install neural-swarms   # or git+https://github.com/avbiswas/neural-swarms
-neural-swarm init               # installs the skill and auto-configures logged-in CLIs
+uv tool install git+https://github.com/jorgeper/neural-swarms
+neural-swarm init   # installs the skill and auto-configures logged-in CLIs
 ```
 
 `neural-swarm init` installs the `neural-swarm-god` skill and automatically configures any local CLIs you're already logged into (`claude`, `codex`, `agy`). Run `neural-swarm providers` only if you want to add an API-key provider or another login.
