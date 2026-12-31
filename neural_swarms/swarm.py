@@ -118,6 +118,11 @@ def log(db, agent, type_, **data):
                (time.time(), agent, type_, json.dumps(data)))
 
 
+def total(usage):
+    """The tokens of a usage in our keys: prompt (cached included) and completion."""
+    return (usage.get("prompt_tokens") or 0) + (usage.get("completion_tokens") or 0)
+
+
 def run_finished(db):
     """True when the most recent run lifecycle event in events.db is run_done."""
     row = db.execute(
@@ -438,6 +443,8 @@ def up(port=8642):
     for request in REQUESTS.glob("*.claimed"):  # claimed by a supervisor that died before starting it
         if not (RUNS / request.stem / "harness.pid").exists():
             request.rename(request.with_suffix(".json"))
+        else:
+            request.unlink()  # it did start it
     running = ending.at_start()  # started by an earlier supervisor, and still going
     for run in RUNS.glob("*/"):
         if run.name not in running:
@@ -474,7 +481,14 @@ async def keep_login(db):
 def supervise(url, running):
     while True:
         HEARTBEAT.write_text(json.dumps({"pid": os.getpid(), "url": url}))  # "I'm alive", and where to look
+        for run_id, process in list(running.items()):
+            if process.poll() is not None:
+                print(f"■ finished {run_id}: {ending.record(run_id, process.poll())}", flush=True)
+                forget_login(run_id)  # a run that was stopped or crashed had no chance to
+                del running[run_id]
         for request in sorted(REQUESTS.glob("*.json")):
+            if request.stem in running:
+                continue  # resumed while its last process is still leaving: that one's end comes first
             claimed = request.with_suffix(".claimed")
             try:
                 request.rename(claimed)  # atomic: one supervisor, one start
@@ -482,18 +496,18 @@ def supervise(url, running):
             except (FileNotFoundError, ValueError, KeyError):
                 continue
             out = open(RUNS / run_id / "harness.log", "a")  # noqa: SIM115 - the harness keeps it
-            running[run_id] = subprocess.Popen(
+            process = running[run_id] = subprocess.Popen(
                 [sys.executable, "-m", "neural_swarms.swarm", "run", run_id],
                 stdout=out, stderr=out, stdin=subprocess.DEVNULL,
                 **DETACHED,  # its own process group: ctrl-c here doesn't kill it
             )
+            try:  # the harness writes its own; until then, and if it never gets there, this one is found
+                with open(RUNS / run_id / "harness.pid", "x") as pid_file:
+                    pid_file.write(str(process.pid))
+            except FileExistsError:
+                pass
             claimed.unlink()
             print(f"▶ started {run_id}" + (f"    {url}/#/run/{run_id}" if url else ""), flush=True)
-        for run_id, process in list(running.items()):
-            if process.poll() is not None:
-                print(f"■ finished {run_id}: {ending.record(run_id, process.poll())}", flush=True)
-                forget_login(run_id)  # a run that was stopped or crashed had no chance to
-                del running[run_id]
         time.sleep(0.5)
 
 
@@ -810,7 +824,8 @@ class Agent:
                 # roots: the same folders its OS sandbox lets it write
                 roots = write_roots(self.run, self.id, self.grants.get("write", []), self.spec.get("cwd"))
                 result, what = respond(message["params"], self.cwd, roots, self.grants.get("network", False), self.world,
-                                       sealed=getattr(self, "kind", None) == "copilot" and self.fenced())
+                                       sealed=getattr(self, "kind", None) == "copilot" and self.fenced(),
+                                       fenced=self.fenced() or getattr(self, "kind", None) == "neuralcode")  # it has its own
                 log(self.db, self.id, "permission", **what)
                 self.send({"id": message["id"], "result": result})
 
@@ -898,6 +913,7 @@ class ClaudeAgent(Agent):
             str(HERE / "mailbox.py"), "--me", self.id, "--outbox", str(self.outbox), "--team", ",".join(self.team),
             "--status", str(self.status), "--roots", os.pathsep.join(map(str, roots)), "--cwd", str(self.cwd)]
             + (["--network"] if self.grants.get("network") else [])
+            + ([] if self.fenced() else ["--unfenced"])
             + (["--templates", ",".join(self.templates)] if self.templates else [])}
         servers = {"swarm": mailbox}
         if self.world:
@@ -1341,11 +1357,13 @@ class PostOffice:
             st = saved_agents.get(aid) or {}
             agent.saved_session = st.get("session")
             agent.turns = int(st.get("turns") or 0)
-            agent.usage = dict(st.get("usage") or {})
+            agent.usage, agent.cost = dict(st.get("usage") or {}), float(st.get("cost") or 0.0)
+            said = self.last_usage(aid)  # newer than state.json when a turn was cut off
+            if said and total(said["session"]) >= total(agent.usage):
+                agent.usage, agent.cost = said["session"], float(said.get("cost") or agent.cost)
             agent._prior_usage = {k: int(agent.usage.get(k) or 0) for k in agent._prior_usage}
             agent.tokens = (agent.usage.get("prompt_tokens", 0) + agent.usage.get("completion_tokens", 0)
                             if agent.usage else int(st.get("tokens") or 0))
-            agent.cost = float(st.get("cost") or 0.0)
             if st.get("budget") is not None:
                 agent.budget = int(st["budget"])
             agent.spawned = int(st.get("spawned") or 0)
@@ -1365,6 +1383,14 @@ class PostOffice:
                     agent.budget += add_budget
                     agent.exhausted = False
                     agent.warned = bool(agent.budget and agent.tokens >= 0.8 * agent.budget)
+        for agent in self.agents.values():  # the run may have been ended before it could act on its last usage
+            agent.exhausted = agent.exhausted or bool(agent.budget and agent.tokens >= agent.budget)
+        self.halted = self.halted or bool(self.budget and self.spent() >= self.budget)
+
+    def last_usage(self, agent_id):
+        """The last usage in the log that has the agent's total, or None."""
+        rows = self.db.execute("select data from events where agent = ? and type = 'usage' order by id desc", (agent_id,))
+        return next((data for data in (json.loads(raw) for (raw,) in rows) if data.get("session")), None)
 
     def save_state(self):
         """Persist session ids, usage, budgets, and spawned agents so the swarm can be resumed later."""
@@ -1497,6 +1523,10 @@ class PostOffice:
         self.enrol(child)
         log(self.db, parent.id, "agent_spawned", child=name, template=template["id"], model=template["model"],
             budget=cost, parent_budget=parent.budget, task=task)
+        if spec["adapter"] in SANDBOXED and not spec["sandbox"]:
+            from .sandbox import warning
+
+            log(self.db, None, "no_sandbox", agents=[name], reason=warning())
         self.save_state()
         self.publish()
         # The task is an ordinary request from the creator: it starts the child, and the
@@ -1661,11 +1691,12 @@ class PostOffice:
 
     def deliver(self, message):
         recipient = self.agents[message["to"]]
-        if recipient.state in ("done", "failed"):
-            log(self.db, message["from"], "undeliverable", message=message["id"], to=recipient.id,
-                reason=recipient.state)
+        if recipient.state in ("done", "failed") or recipient.exhausted:
+            over = recipient.state in ("done", "failed")
+            why = recipient.state if over else "out of budget"
+            log(self.db, message["from"], "undeliverable", message=message["id"], to=recipient.id, reason=why)
             if message["kind"] == "message" and message["expect_reply"]:
-                self.complete(message["id"], "failure", f"{recipient.id} has {recipient.state}")
+                self.complete(message["id"], "failure", f"{recipient.id} {'has' if over else 'is'} {why}")
             return
         recipient.inbox.append(message)
         self.changed.set()
@@ -2015,12 +2046,14 @@ async def run_swarm(run_id):
             log(db, None, "project_changes", path=before["path"],
                 added=sorted(set(after) - set(old)), deleted=sorted(set(old) - set(after)),
                 modified=sorted(f for f in set(old) & set(after) if old[f] != after[f]))
-        outcome = "stopped" if stopped else "out of budget" if office.halted else "quiescent"
+        nobody_could = resuming and not any(a.run_turns for a in office.agents.values()) and any(
+            a.exhausted for a in office.agents.values())
+        outcome = "stopped" if stopped else "out of budget" if office.halted or nobody_could else "quiescent"
         log(db, None, "run_done", stopped=stopped, outcome=outcome,
             tokens=sum(a.tokens for a in office.agents.values()), cost=round(spent, 6))
+        pid_file.unlink(missing_ok=True)  # only here: after a crash the supervisor sees by it whose end to record
     finally:
         forget_login(run_id)
-        pid_file.unlink(missing_ok=True)
         db.close()
 
 
@@ -2185,7 +2218,12 @@ def summary(run_id):
             data = json.loads(data)
             if type_ == "run_resumed":
                 out["state"] = "running"
-                out.pop("outcome", None)
+                for old in ("outcome", "why"):
+                    out.pop(old, None)
+                for agent in agents.values():
+                    agent["state"] = "dormant"  # until a message wakes it
+                    for old in ("stop", "error"):
+                        agent.pop(old, None)
                 errors = []
             elif type_ == "agent_start":
                 agents.setdefault(who, {"id": who}).update(state="working")
@@ -2211,7 +2249,8 @@ def summary(run_id):
         db.close()
     if (run / ".resuming").exists():
         out["state"] = "waiting"
-        out.pop("outcome", None)
+        for old in ("outcome", "why"):
+            out.pop(old, None)
     if out["state"] == "finished" and errors and out["outcome"] == "quiescent":
         out["outcome"] = "finished with errors"
     for agent in agents.values():

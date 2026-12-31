@@ -63,9 +63,19 @@ In a container, `~/.local/bin` is usually lost when the container is recreated. 
 |---|---|
 | `auto` (default) | use the OS sandbox if there is one; otherwise run the agents without one, with a note |
 | `required` | refuse Claude Code and Codex agents when there is no sandbox: `validate` and `launch` fail and say what's missing |
-| `off` | never sandbox them, nor GitHub Copilot agents |
+| `off` | never sandbox them, nor GitHub Copilot agents. `0`, `false`, `no` and `none` mean the same |
 
 `off` is the only value that changes Copilot agents: see [Without the sandbox](#without-the-sandbox).
+
+**It holds for the whole run.** What counts is the value at launch:
+
+- A Copilot agent keeps it at a resume, and so does one that is created later.
+- A Claude Code or Codex agent of the swarm file is started in the same way for the whole run, also at a resume: inside the OS sandbox, or without one.
+- A Claude Code or Codex agent that is created later, from a template, is the exception. For it the value counts that the harness has at that moment. The harness has the environment of its supervisor, which may have been started before your launch, in another terminal. From then on that agent keeps what it got, also at a resume.
+
+So to be sure of `off` or `required` for agents created later, set it before the supervisor starts: `neural-swarm down`, set it, `neural-swarm up`.
+
+The overview on the run's page says which agents have no sandbox.
 
 Set `required` on a machine where things should never run unsandboxed. A missing `bwrap` then stops the launch instead of running the swarm without a sandbox.
 

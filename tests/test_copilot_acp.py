@@ -323,6 +323,19 @@ def test_without_a_network_a_command_is_judged_by_its_text_only_without_a_sandbo
     assert [c["answer"] for c in make.calls() if "answer" in c] == [answer]
 
 
+@pytest.mark.parametrize("off", [False, True])
+def test_the_reason_names_the_os_sandbox_only_where_there_is_one(make, monkeypatch, off):
+    monkeypatch.setenv("FAKE_ASK", "ls")
+    agent = without_sandbox(make, network=False) if off else make()
+    if not off:
+        copilot.write_settings(sandbox.home(make.run, "me"), [make.run / "agents" / "me"], network=False)
+    agent.grants = {"network": False}
+    turns(agent, 1)
+    ((said,),) = agent.db.execute("select data from events where type = 'permission'").fetchall()
+    said = json.loads(said)
+    assert said["decision"] == "allow" and ("sandbox" in said["reason"]) is not off
+
+
 def test_what_the_run_recorded_decides_and_not_the_agents_file(make):
     agent = make(sandbox=None)  # the file still says it is on
     with pytest.raises(RuntimeError, match="so it is not started"):

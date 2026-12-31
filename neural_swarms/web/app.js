@@ -21,7 +21,7 @@ const enc = encodeURIComponent;
 let S = fresh(null);
 function fresh(runId) {
   return { runId, source: null, timers: [], swarm: null, agents: {}, order: [], start: null, end: null, final: null,
-           files: [], view: null, dirty: false, msgs: {}, spawns: [], all: [] };  // all: every event, in order
+           files: [], view: null, dirty: false, msgs: {}, spawns: [], bare: {}, all: [] };  // all: every event, in order
 }
 
 function agentFor(name) {
@@ -113,6 +113,8 @@ function onEvent(e) {
   }
   if (e.type === "swarm_budget_exhausted") { S.cut = e.ts; return touch(); }
   if (e.type === "swarm_budget_warning") { S.warned = e.ts; return touch(); }
+
+  if (e.type === "no_sandbox") for (const n of e.agents || []) S.bare[n] = e.reason;
 
   if (!e.agent) return touch();  // the harness's own notes (prices, ...): nobody's lane
 
@@ -357,6 +359,7 @@ function showOverview() {
   S.view = { kind: "overview" };
   $("stage").innerHTML = `<div class="page">
     <div class="panel"><div class="ptitle">goal</div><p class="goal" id="ov-goal"></p></div>
+    <div id="ov-bare"></div>
     <div class="rule">agents <span>click one to read its transcript</span></div>
     <div class="cards" id="ov-cards"></div>
     <div class="rule">timeline <span>hover to scrub · click to open that moment</span></div>
@@ -386,6 +389,8 @@ function showOverview() {
 function drawOverview() {
   if (!$("ov-goal")) return;
   $("ov-goal").textContent = S.swarm?.goal || "";
+  $("ov-bare").innerHTML = [...new Set(Object.values(S.bare))].map((why) =>
+    `<p class="bare">⚠ <b>${esc(Object.keys(S.bare).filter((n) => S.bare[n] === why).join(", "))}</b>: ${esc(why)}</p>`).join("");
   drawTimeline();
 
   $("ov-cards").innerHTML = S.order.map((n) => {
