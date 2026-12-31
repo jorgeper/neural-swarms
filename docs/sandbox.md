@@ -79,15 +79,17 @@ A Copilot agent (`command: [copilot, --acp]`) is kept in by Copilot's own sandbo
 - It can't read the rest of `~/.neural-swarms`, and in a private swarm not the folders of the other agents either.
 - Copilot's file tools don't run in the sandbox. They ask the harness first, which lets them write only in the same folders.
 - With `network: false` its commands reach no address on the internet.
+- In a private swarm its commands reach no server on this computer either, as the page of the harness is one and shows the files of every agent. Other Copilot agents can use a local server.
+- The project can't be a folder that holds `~/.neural-swarms`: the agent could then write its own sandbox's settings. `launch` refuses it.
 - In a git repo, `.git/config` and `.git/hooks` stay read-only. Committing works, and so does pushing a branch by its name. Adding a remote and changing git's settings don't.
 
 **It can't ask its way out.** By default Copilot may ask to run one command again outside the sandbox. That is off (`allowBypass: false`), and the agent can't write the settings that say so.
 
 **What runs outside it.** The tools of the swarm (`send_message` and those of an environment), because they write in the run. And Copilot itself, which has to reach its model.
 
-**When the sandbox can't run,** the agent's commands fail; none of them runs without it. You are told:
+**When the sandbox can't run,** the agent's commands fail; none of them runs without it. An agent whose settings are missing or changed is not started. You are told:
 
 - `validate` and `launch` print a note when this Windows doesn't have what Copilot's sandbox needs. Install the newest Windows update.
 - When Windows has it but the sandbox doesn't start a command, `watch`, the run's page and its log say `its sandbox did not run a command`, with Copilot's reason.
 
-**What it costs.** A command starts about 2.5 seconds later than outside the sandbox (measured in December 2026 with Copilot CLI 1.0.129), and later still when several agents work at once. No setting of the sandbox makes a difference worth having.
+**What it costs.** A command takes about 2.5 seconds longer than outside the sandbox. Starting the sandbox is a small part of that. About 2 seconds go by after the command has ended, while Copilot collects what the sandbox refused. Only a few of these collections can run at the same time on one computer, so commands wait for each other when several Copilot agents work at once: with six of them a command took up to 11 seconds. Copilot CLI 1.0.129 has no setting to switch this off. Fewer Copilot agents at the same time is what helps.

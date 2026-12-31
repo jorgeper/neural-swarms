@@ -98,6 +98,7 @@ def test_without_a_network_the_sandbox_refuses_and_not_the_harness(make):
     """A refusal ends Copilot's whole turn, so a command that only looks like network use must not get one."""
     agent = make()
     agent.grants = {"network": False}
+    copilot.write_settings(sandbox.home(make.run, "me"), [make.run / "agents" / "me"], network=False)
     turns(agent, 1)
     assert "--excluded-tools=web_fetch" in make.calls()[0]["argv"]
     call = {"toolCall": {"kind": "execute", "rawInput": {"command": "curl https://example.com"}}}
@@ -140,6 +141,48 @@ def test_the_sandbox_is_locked_and_the_agent_cannot_write_its_settings(tmp_path)
     assert files["deniedPaths"] == [str(tmp_path / "secret")]     # the run itself holds folders it was given
     assert box["userPolicy"]["network"]["allowOutbound"] is False
     assert not any(home.is_relative_to(root) for root in roots)
+
+
+@pytest.mark.parametrize("break_it", [
+    lambda file: file.unlink(),
+    lambda file: file.write_text("{"),
+    lambda file: file.write_text(file.read_text().replace('"allowBypass": false', '"allowBypass": true')),
+    lambda file: file.write_text(file.read_text().replace('"allowOutbound": true', '"allowOutbound": false')),
+    lambda file: file.write_text(file.read_text().replace('"readwritePaths": [', '"readwritePaths": ["C:/",')),
+])
+def test_it_does_not_start_without_its_lock(make, break_it):
+    agent = make()
+    break_it(sandbox.home(make.run, "me") / ".copilot" / "settings.json")
+    with pytest.raises(RuntimeError, match="so it is not started"):
+        turns(agent, 0)
+    assert not Path(swarm.os.environ["FAKE_CALLS"]).exists()     # Copilot itself was never run
+
+
+def test_a_private_agent_reaches_no_server_on_this_machine(tmp_path, monkeypatch):
+    """The engine's page is one, and shows the files of every agent."""
+    monkeypatch.setattr(swarm.shutil, "which", lambda name: name)
+    for private in (True, False):
+        run = tmp_path / str(private)
+        swarm.setup(run, "me", ["copilot", "--acp"], {"write": [], "network": True}, private=private)
+        saved = json.loads((sandbox.home(run, "me") / ".copilot" / "settings.json").read_text())
+        assert saved["sandbox"]["userPolicy"]["network"] == {"allowOutbound": True, "allowLocalNetwork": not private}
+
+
+@pytest.mark.parametrize("where", ["agents", "templates"])
+def test_a_project_that_holds_the_engines_home_is_refused(tmp_path, monkeypatch, where):
+    home = tmp_path / "me" / ".neural-swarms"
+    home.parent.mkdir()
+    monkeypatch.setattr(swarm, "HOME", home)
+    monkeypatch.setattr(swarm, "RUNS", home / "runs")
+    monkeypatch.setattr(validate.shutil, "which", lambda name: name)
+    writer = "{id: writer, command: [copilot, --acp], model: small, budget_tokens: 400, prompt: hi, policies: [w]}"
+    boss = "{id: boss, command: [claude], model: haiku, budget_tokens: 1000, prompt: hi, policies: [w, make]}"
+    text = f"name: t\ngoal: g\nagents: [{boss}{', ' + writer if where == 'agents' else ''}]\n"
+    text += (f"templates: [{writer}]\npolicies: {{w: {{write: [project]}}, make: {{spawn: {{templates: [writer]}}}}}}\n"
+             if where == "templates" else "policies: {w: {write: [project]}, make: {}}\n")
+    with pytest.raises(ValueError, match="writer could change its own sandbox"):
+        swarm.launch("t", text=text, project=tmp_path / "me")
+    assert not (home / "runs").exists()
 
 
 def test_setup_and_fence_know_copilot(tmp_path, monkeypatch):

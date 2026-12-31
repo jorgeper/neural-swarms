@@ -26,7 +26,7 @@ from pathlib import Path
 from .github import git_environment
 
 
-def settings(roots, readable=(), hide=(), network=True):
+def settings(roots, readable=(), hide=(), network=True, local=True):
     """Copilot's settings.json for one agent: its sandbox, on and locked."""
     # Copilot adds the working directory itself. What is hidden is left out when something in it is granted:
     # a denied path wins over what is inside it, and what is not granted cannot be reached anyway.
@@ -38,15 +38,31 @@ def settings(roots, readable=(), hide=(), network=True):
         "userPolicy": {
             "filesystem": {"readwritePaths": [str(p) for p in roots], "readonlyPaths": [str(p) for p in readable],
                            "deniedPaths": denied},
-            "network": {"allowOutbound": bool(network), "allowLocalNetwork": True}}}}
+            "network": {"allowOutbound": bool(network), "allowLocalNetwork": bool(local)}}}}
 
 
-def write_settings(home_dir, roots, readable=(), hide=(), network=True):
-    """Into the agent's home in the run, which is not one of the folders it may write."""
+def write_settings(home_dir, roots, readable=(), hide=(), network=True, local=True):
+    """Into the agent's home in the run, which is not one of the folders it may write. local: may its commands reach
+    servers on this machine? Not in a private swarm: the engine's own page shows every agent's files."""
     folder = Path(home_dir) / ".copilot"
     folder.mkdir(parents=True, exist_ok=True)
     (Path(home_dir) / "tmp").mkdir(exist_ok=True)
-    (folder / "settings.json").write_text(json.dumps(settings(roots, readable, hide, network), indent=2), encoding="utf-8")
+    (folder / "settings.json").write_text(json.dumps(settings(roots, readable, hide, network, local), indent=2), encoding="utf-8")
+
+
+def check_settings(home_dir, roots, network=True):
+    """Nothing starts without its lock: Copilot takes a settings file that is missing or broken for its defaults, and
+    those let an agent ask its way out."""
+    try:
+        box = json.loads((Path(home_dir) / ".copilot" / "settings.json").read_text(encoding="utf-8"))["sandbox"]
+        policy = box["userPolicy"]
+        locked = (box["enabled"] is True and box["allowBypass"] is False
+                  and policy["network"]["allowOutbound"] is bool(network)
+                  and set(policy["filesystem"]["readwritePaths"]) == {str(r) for r in roots})
+    except (OSError, ValueError, KeyError, TypeError) as broken:
+        raise RuntimeError(f"its sandbox settings cannot be read ({type(broken).__name__}), so it is not started") from None
+    if not locked:
+        raise RuntimeError("its sandbox settings are not what its policies say, so it is not started")
 
 
 def add_github(home_dir, login, path):

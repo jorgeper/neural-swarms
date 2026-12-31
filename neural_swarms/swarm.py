@@ -149,6 +149,9 @@ def launch(path, caps=None, text=None, project=None):
         problems.append(f"--project {project}: that's inside {HOME}")
     if writers and not project:
         problems.append(f"{', '.join(writers)} may write the project, but no --project was given")
+    copilots = [a.id for a in [*config.agents, *config.templates] if a.id in writers and adapter_of(a.command) == "copilot"]
+    if project and copilots and HOME.resolve().is_relative_to(project):  # it could write its own sandbox's settings
+        problems.append(f"--project {project}: {HOME} is inside it, and {', '.join(copilots)} could change its own sandbox")
     if problems:
         raise ValueError("\n".join(problems))
 
@@ -248,7 +251,8 @@ def setup(run, me, command, can, private=False, project=None):
     hide, readable = hiding(run, me, can, private)
     if adapter_of(command) == "copilot":  # its own sandbox, locked by settings it cannot write
         shared = [run / "shared"] if not private else []
-        copilot.write_settings(adapter_home(run, me), write_roots(run, me, write, project), [*shared, *readable], hide, network)
+        copilot.write_settings(adapter_home(run, me), write_roots(run, me, write, project), [*shared, *readable], hide, network,
+                               local=not private)
         return command
     if adapter_of(command) in SANDBOXED:
         return sandbox_wrap(command, adapter_of(command), run, me, write, project, hide=hide, readable=readable)
@@ -624,8 +628,11 @@ class Agent:
             env = {**agent_env(), **copilot.environment(adapter_home(self.run, self.id)), **copilot.author(self.cwd)}
             try:
                 env |= await asyncio.to_thread(copilot.add_github, adapter_home(self.run, self.id), github.give, env["PATH"])
-            except (github.LoginError, OSError) as problem:  # it can still do what needs no GitHub
+            except (github.LoginError, OSError, ValueError) as problem:  # it can still do what needs no GitHub
                 log(self.db, self.id, "github_login", problem=str(problem))
+            copilot.check_settings(adapter_home(self.run, self.id),
+                                   write_roots(self.run, self.id, self.grants.get("write", []), self.spec.get("cwd")),
+                                   self.grants.get("network", True))
             self._meter = copilot.Meter(self._prior_usage)  # Copilot counts from the start of its process
             self.no_sandbox(copilot.sandbox_problem())
         elif kind in (*ACP, "agy"):  # its own home (or TMPDIR) in the run; the model is chosen after session/new
