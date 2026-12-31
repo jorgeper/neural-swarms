@@ -63,15 +63,15 @@ In a container, `~/.local/bin` is usually lost when the container is recreated. 
 |---|---|
 | `auto` (default) | use the OS sandbox if there is one; otherwise run the agents without one, with a note |
 | `required` | refuse Claude Code and Codex agents when there is no sandbox: `validate` and `launch` fail and say what's missing |
-| `off` | never sandbox them |
+| `off` | never sandbox them, nor GitHub Copilot agents |
 
-It doesn't change Copilot agents: their sandbox is always on.
+`off` is the only value that changes Copilot agents: see [Without the sandbox](#without-the-sandbox).
 
 Set `required` on a machine where things should never run unsandboxed. A missing `bwrap` then stops the launch instead of running the swarm without a sandbox.
 
 ## GitHub Copilot
 
-A Copilot agent (`command: [copilot, --acp]`) is kept in by Copilot's own sandbox, also on native Windows. The harness switches it on for every such agent and locks it. This is tried on Windows only. Nothing has to be installed, but Windows must be up to date.
+A Copilot agent (`command: [copilot, --acp]`) is kept in by Copilot's own sandbox, also on native Windows. The harness switches it on for every such agent and locks it, unless you [switch it off](#without-the-sandbox). This is tried on Windows only. Nothing has to be installed, but Windows must be up to date.
 
 **What it may do.** The harness writes the agent's `settings.json` from its policies, in `homes/<agent>/.copilot/` in the run:
 
@@ -92,4 +92,26 @@ A Copilot agent (`command: [copilot, --acp]`) is kept in by Copilot's own sandbo
 - `validate` and `launch` print a note when this Windows doesn't have what Copilot's sandbox needs. Install the newest Windows update.
 - When Windows has it but the sandbox doesn't start a command, `watch`, the run's page and its log say `its sandbox did not run a command`, with Copilot's reason.
 
-**What it costs.** A command takes about 2.5 seconds longer than outside the sandbox. Starting the sandbox is a small part of that. About 2 seconds go by after the command has ended, while Copilot collects what the sandbox refused. Only a few of these collections can run at the same time on one computer, so commands wait for each other when several Copilot agents work at once: with six of them a command took up to 11 seconds. Copilot CLI 1.0.129 has no setting to switch this off. Fewer Copilot agents at the same time is what helps.
+**What it costs.** A command takes about 2.5 seconds longer than outside the sandbox. Starting the sandbox is a small part of that. About 2 seconds go by after the command has ended, while Copilot collects what the sandbox refused. Only a few of these collections can run at the same time on one computer, so commands wait for each other when several Copilot agents work at once: with six of them a command took up to 11 seconds. Copilot CLI 1.0.129 has no setting to switch this off. Fewer Copilot agents at the same time is what helps. Or run them without the sandbox:
+
+### Without the sandbox
+
+`NEURAL_SWARMS_SANDBOX=off` where you launch the swarm starts its Copilot agents without their sandbox. A small command then takes 0.3 to 0.5 seconds instead of 2.5 or more.
+
+```powershell
+$env:NEURAL_SWARMS_SANDBOX = "off"
+neural-swarm launch swarm.yaml
+Remove-Item Env:NEURAL_SWARMS_SANDBOX   # the next launch has the sandbox again
+```
+
+The run keeps what you chose at its launch, also for agents created later and when you resume it. Nothing in the swarm file or in an agent's own settings can switch the sandbox off. `validate`, `launch`, `resume`, `watch` and the run's page say `no sandbox for GitHub Copilot agents`.
+
+A Copilot agent is then held back as a Claude Code agent is on native Windows. It still asks before each command and each change of a file, and the harness answers from its policies:
+
+- Its file tools can still change files only in the folders of its policies.
+- A shell command is not limited to those folders. It can read and change whatever you can: other agents' files, `~/.neural-swarms` and its settings there too.
+- With `network: false` a command that looks like network use is refused by its text. Another one can still get through. At a refusal Copilot ends its turn.
+- In a private swarm a command can read the other agents' files and the harness's page.
+- `gh` and `git` find your own login when the harness has none for the agent (`neural-swarm github login`). When it has one, they use that, but yours is within a command's reach in Credential Manager.
+
+So use it only for agents and projects that you would also give to Claude Code without a sandbox.

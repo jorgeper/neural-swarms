@@ -16,7 +16,7 @@ import json, os, sys
 calls = open(os.environ["FAKE_CALLS"], "a")
 def send(m): print(json.dumps({"jsonrpc": "2.0", **m}), flush=True)
 def record(**item): calls.write(json.dumps(item) + "\n"); calls.flush()
-record(argv=sys.argv[1:], home=os.environ.get("COPILOT_HOME"))
+record(argv=sys.argv[1:], home=os.environ.get("COPILOT_HOME"), allow_all=os.environ.get("COPILOT_ALLOW_ALL"))
 OPTIONS = [{"id": "model", "category": "model", "options": [{"value": "small"}]},
            {"id": "reasoning_effort", "category": "thought_level", "options": [{"value": "low"}]},
            {"id": "allow_all", "category": "permissions", "options": [{"value": "off"}, {"value": "on"}]}]
@@ -29,6 +29,11 @@ for raw in sys.stdin:
     elif method == "session/set_config_option":
         record(set=[m["params"]["configId"], m["params"]["value"]]); send({"id": rid, "result": {}})
     elif method == "session/prompt":
+        if os.environ.get("FAKE_ASK"):
+            send({"id": 900, "method": "session/request_permission", "params": {"sessionId": "s1",
+                  "toolCall": {"kind": "execute", "rawInput": {"command": os.environ["FAKE_ASK"]}},
+                  "options": [{"optionId": "yes", "kind": "allow_once"}, {"optionId": "no", "kind": "reject_once"}]}})
+            record(answer=json.loads(sys.stdin.readline())["result"]["outcome"]["optionId"])
         if os.environ.get("FAKE_TOOL"):
             for update in ({"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "ls"},
                            {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed",
@@ -146,6 +151,7 @@ def test_the_sandbox_is_locked_and_the_agent_cannot_write_its_settings(tmp_path)
 @pytest.mark.parametrize("break_it", [
     lambda file: file.unlink(),
     lambda file: file.write_text("{"),
+    lambda file: file.write_text(file.read_text().replace('"enabled": true', '"enabled": false')),
     lambda file: file.write_text(file.read_text().replace('"allowBypass": false', '"allowBypass": true')),
     lambda file: file.write_text(file.read_text().replace('"allowOutbound": true', '"allowOutbound": false')),
     lambda file: file.write_text(file.read_text().replace('"readwritePaths": [', '"readwritePaths": ["C:/",')),
@@ -278,3 +284,81 @@ def test_signing_in_starts_the_program_that_is_installed(monkeypatch):
     monkeypatch.setattr(swarm.providers.subprocess, "run", lambda command, **more: ran.append(command))
     assert swarm.providers.add("copilot", {}) is None
     assert ran == [["C:/npm/copilot.cmd", "login"]]
+
+
+# ---------------------------------------------------------------- the sandbox switched off
+
+def without_sandbox(make, **more):
+    agent = make(sandbox=None)
+    copilot.write_settings(sandbox.home(make.run, "me"), [make.run / "agents" / "me"], off=True, **more)
+    return agent
+
+
+def test_switched_off_it_runs_without_a_sandbox_and_the_run_says_so(make):
+    agent = without_sandbox(make)
+    turns(agent, 1)
+    started = make.calls()[0]
+    assert "--sandbox" not in started["argv"] and "--allow-tool=swarm" in started["argv"]
+    assert ["allow_all", "off"] in [c["set"] for c in make.calls() if "set" in c]
+    ((said,),) = agent.db.execute("select data from events where type = 'no_sandbox'").fetchall()
+    assert json.loads(said)["reason"] == copilot.NO_SANDBOX
+    assert copilot.NO_SANDBOX in swarm.describe("no_sandbox", json.loads(said))
+
+
+def test_your_own_allow_all_never_reaches_it(make, monkeypatch):
+    """Copilot then acts without a question, also when its session has allow-all off."""
+    monkeypatch.setenv("COPILOT_ALLOW_ALL", "true")
+    turns(make(), 0)
+    assert make.calls()[0]["allow_all"] == "false"
+
+
+@pytest.mark.parametrize("off, answer", [(False, "yes"), (True, "no")])
+def test_without_a_network_a_command_is_judged_by_its_text_only_without_a_sandbox(make, monkeypatch, off, answer):
+    monkeypatch.setenv("FAKE_ASK", "curl https://example.com")
+    agent = without_sandbox(make, network=False) if off else make()
+    if not off:
+        copilot.write_settings(sandbox.home(make.run, "me"), [make.run / "agents" / "me"], network=False)
+    agent.grants = {"network": False}
+    turns(agent, 1)
+    assert [c["answer"] for c in make.calls() if "answer" in c] == [answer]
+
+
+def test_what_the_run_recorded_decides_and_not_the_agents_file(make):
+    agent = make(sandbox=None)  # the file still says it is on
+    with pytest.raises(RuntimeError, match="so it is not started"):
+        turns(agent, 0)
+    agent = make()
+    del agent.spec["sandbox"]  # a run from before this was recorded
+    copilot.write_settings(sandbox.home(make.run, "me"), [make.run / "agents" / "me"], off=True)
+    with pytest.raises(RuntimeError, match="so it is not started"):
+        turns(agent, 0)
+
+
+@pytest.mark.parametrize("value, off", [("off", True), ("auto", False), ("required", False), (None, False)])
+def test_only_your_setting_at_launch_switches_it_off_for_the_run(tmp_path, monkeypatch, capsys, value, off):
+    monkeypatch.delenv("NEURAL_SWARMS_SANDBOX", raising=False)
+    if value:
+        monkeypatch.setenv("NEURAL_SWARMS_SANDBOX", value)
+    for name, path in (("HOME", "home"), ("RUNS", "home/runs"), ("REQUESTS", "home/requests")):
+        monkeypatch.setattr(swarm, name, tmp_path / path)
+    monkeypatch.setattr(swarm, "ensure_supervisor", lambda *a, **k: True)
+    monkeypatch.setattr(swarm.shutil, "which", lambda name: name)
+    monkeypatch.setattr(copilot, "sandbox_problem", lambda: None)
+    monkeypatch.setattr(validate, "sandbox_problem", lambda: None)
+    one = "{command: [copilot, --acp], model: small, prompt: hi"
+    text = (f"name: t\ngoal: g\nagents: [{one}, id: boss, budget_tokens: 900, policies: [make]}}]\ntemplates: [{one}, id: helper, budget_tokens: 400, policies: [quiet]}}]\n"
+            "policies: {make: {spawn: {templates: [helper]}}, quiet: {}}\n")
+    (tmp_path / "s.yaml").write_text(text)
+    validate.main([str(tmp_path / "s.yaml")])
+    assert (copilot.NO_SANDBOX in capsys.readouterr().out) is off
+
+    run = swarm.RUNS / swarm.launch("t", text=text)
+    swarm.unfenced(run.name)
+    assert (copilot.NO_SANDBOX in capsys.readouterr().err) is off
+    # Later the setting is another one, where the harness runs and at a resume: the run keeps what it was launched with.
+    monkeypatch.setenv("NEURAL_SWARMS_SANDBOX", "auto" if off else "off")
+    office = swarm.PostOffice(run, json.loads((run / "swarm.json").read_text()), swarm.open_db(run.name))
+    office.spawn(office.agents["boss"], {"id": "m1", "spawn": "helper", "name": "kid", "task": "do it"})
+    for who in ("boss", "kid"):
+        box = json.loads((sandbox.home(run, who) / ".copilot" / "settings.json").read_text())["sandbox"]
+        assert box["enabled"] is not off and office.agents[who].fenced() is not off

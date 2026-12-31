@@ -6,6 +6,7 @@ differ from the other ACP agents:
   sandbox   Its shell commands run in Copilot's own sandbox, which also works on Windows. By default
             Copilot may ask to run a command again outside it, and that question looks like any other,
             so permissions.py cannot refuse it: write_settings() turns it off (allowBypass).
+            Only you can switch the sandbox off (NEURAL_SWARMS_SANDBOX=off at launch): see NO_SANDBOX.
   tools     The harness's MCP servers run outside that sandbox: they write in the run, where the agent
             may not. Copilot's questions name a tool without its server, so flags() allows ours by server.
   tokens    Its totals come at the end of a turn and count from the start of its process: see Meter.
@@ -25,15 +26,18 @@ from pathlib import Path
 
 from .github import git_environment
 
+NO_SANDBOX = ("no sandbox for GitHub Copilot agents (NEURAL_SWARMS_SANDBOX=off): only the harness's permission check limits "
+              "them, and a shell command can get past it, to your files and your logins")
 
-def settings(roots, readable=(), hide=(), network=True, local=True):
-    """Copilot's settings.json for one agent: its sandbox, on and locked."""
+
+def settings(roots, readable=(), hide=(), network=True, local=True, off=False):
+    """Copilot's settings.json for one agent: its sandbox, on and locked. off: you switched it off."""
     # Copilot adds the working directory itself. What is hidden is left out when something in it is granted:
     # a denied path wins over what is inside it, and what is not granted cannot be reached anyway.
     granted = [Path(p) for p in [*roots, *readable]]
     denied = [str(p) for p in hide if not any(g == Path(p) or Path(p) in g.parents for g in granted)]
     return {"sandbox": {
-        "enabled": True, "allowBypass": False, "sandboxMcpServers": False,
+        "enabled": not off, "allowBypass": False, "sandboxMcpServers": False,
         "auth": {"git": False, "gh": False},
         "userPolicy": {
             "filesystem": {"readwritePaths": [str(p) for p in roots], "readonlyPaths": [str(p) for p in readable],
@@ -41,22 +45,22 @@ def settings(roots, readable=(), hide=(), network=True, local=True):
             "network": {"allowOutbound": bool(network), "allowLocalNetwork": bool(local)}}}}
 
 
-def write_settings(home_dir, roots, readable=(), hide=(), network=True, local=True):
+def write_settings(home_dir, roots, readable=(), hide=(), network=True, local=True, off=False):
     """Into the agent's home in the run, which is not one of the folders it may write. local: may its commands reach
     servers on this machine? Not in a private swarm: the engine's own page shows every agent's files."""
     folder = Path(home_dir) / ".copilot"
     folder.mkdir(parents=True, exist_ok=True)
     (Path(home_dir) / "tmp").mkdir(exist_ok=True)
-    (folder / "settings.json").write_text(json.dumps(settings(roots, readable, hide, network, local), indent=2), encoding="utf-8")
+    (folder / "settings.json").write_text(json.dumps(settings(roots, readable, hide, network, local, off), indent=2), encoding="utf-8")
 
 
-def check_settings(home_dir, roots, network=True):
+def check_settings(home_dir, roots, network=True, off=False):
     """Nothing starts without its lock: Copilot takes a settings file that is missing or broken for its defaults, and
-    those let an agent ask its way out."""
+    those let an agent ask its way out. off is what the run recorded at its launch: the file must say the same."""
     try:
         box = json.loads((Path(home_dir) / ".copilot" / "settings.json").read_text(encoding="utf-8"))["sandbox"]
         policy = box["userPolicy"]
-        locked = (box["enabled"] is True and box["allowBypass"] is False
+        locked = (box["enabled"] is (not off) and box["allowBypass"] is False
                   and policy["network"]["allowOutbound"] is bool(network)
                   and set(policy["filesystem"]["readwritePaths"]) == {str(r) for r in roots})
     except (OSError, ValueError, KeyError, TypeError) as broken:
@@ -86,7 +90,8 @@ def add_github(home_dir, login, path):
 def environment(home_dir):
     scratch = str(Path(home_dir) / "tmp")  # Copilot's sandbox lets a command write the temp folder: one of its own
     return {"COPILOT_HOME": str(Path(home_dir) / ".copilot"), "TMPDIR": scratch, "TEMP": scratch, "TMP": scratch,
-            "COPILOT_AUTO_UPDATE": "false"}
+            "COPILOT_AUTO_UPDATE": "false",
+            "COPILOT_ALLOW_ALL": "false"}  # yours would let it act without asking, whatever its session is told
 
 
 def author(folder):
@@ -101,10 +106,10 @@ def author(folder):
     return env
 
 
-def flags(world=None, network=True):
+def flags(world=None, network=True, off=False):
     """--sandbox: commands fail when the sandbox cannot run here, instead of running without it.
     Without a network its own web tool, which is not a command, is not there."""
-    return ["--sandbox", "--disable-builtin-mcps", "--allow-tool=swarm", *([f"--allow-tool={world}"] if world else []),
+    return [*([] if off else ["--sandbox"]), "--disable-builtin-mcps", "--allow-tool=swarm", *([f"--allow-tool={world}"] if world else []),
             *([] if network else ["--excluded-tools=web_fetch"])]
 
 

@@ -57,6 +57,7 @@ from .permissions import respond
 from .sandbox import ACP, SANDBOXED, adapter_env, auth_method, home as adapter_home, session_settings, write_roots
 from .sandbox import backend as sandbox_backend
 from .sandbox import codex_sandbox_args
+from .sandbox import mode as sandbox_mode
 from .sandbox import usage as adapter_usage
 from .sandbox import adapter as adapter_of
 from .sandbox import wrap as sandbox_wrap
@@ -170,6 +171,7 @@ def launch(path, caps=None, text=None, project=None):
     can = frozen["grants"] = grants(config)  # what each agent may actually do, expanded once
     frozen["start"] = starters(config)
     frozen["budget_tokens"] = total_budget(config)  # the whole swarm's
+    off = frozen["copilot_unsandboxed"] = sandbox_mode() == "off"  # your choice, for this run and whoever it creates
     frozen["max_agents"] = caps.max_agents  # spawned agents count too
     frozen["project"] = str(project) if project else None
     if project:  # what it looked like before, to tell what the swarm changed
@@ -200,9 +202,9 @@ def launch(path, caps=None, text=None, project=None):
         spec["cwd"] = str(project) if PROJECT in can[agent.id]["write"] else None
         (run / "agents" / agent.id).mkdir(parents=True)
         spec["adapter"] = adapter_of(agent.command)  # what it is, before setup wraps the command
-        spec["sandbox"] = fence(spec["adapter"])  # what fences it, if anything
+        spec["sandbox"] = fence(spec["adapter"], off)  # what fences it, if anything
         spec["command"] = setup(run, agent.id, agent.command, can[agent.id], config.swarm.private,
-                                project=spec["cwd"])
+                                project=spec["cwd"], off=off)
     (run / "swarm.json").write_text(json.dumps(frozen, indent=2))
     (run / "swarm.yaml").write_text(text)  # exactly what was launched
 
@@ -229,12 +231,12 @@ def hiding(run, me, can, private):
     return [HOME.resolve() if HOME.resolve() in run.parents else run], readable
 
 
-def fence(adapter):
-    """What keeps an agent of this kind inside its folders: our OS sandbox, Copilot's own, or None."""
-    return "copilot" if adapter == "copilot" else sandbox_backend() if adapter in SANDBOXED else None
+def fence(adapter, off=False):
+    """What keeps an agent of this kind inside its folders: our OS sandbox, Copilot's own (off: not in this run), or None."""
+    return (None if off else "copilot") if adapter == "copilot" else sandbox_backend() if adapter in SANDBOXED else None
 
 
-def setup(run, me, command, can, private=False, project=None):
+def setup(run, me, command, can, private=False, project=None, off=False):
     """The command that starts an agent, after giving neural-code its settings and home.
 
     neural-code may write only inside its own folder; the settings let it write the
@@ -252,7 +254,7 @@ def setup(run, me, command, can, private=False, project=None):
     if adapter_of(command) == "copilot":  # its own sandbox, locked by settings it cannot write
         shared = [run / "shared"] if not private else []
         copilot.write_settings(adapter_home(run, me), write_roots(run, me, write, project), [*shared, *readable], hide, network,
-                               local=not private)
+                               local=not private, off=off)
         return command
     if adapter_of(command) in SANDBOXED:
         return sandbox_wrap(command, adapter_of(command), run, me, write, project, hide=hide, readable=readable)
@@ -624,7 +626,8 @@ class Agent:
         # the sandbox by now); a run frozen before that was recorded has only neural-code's plain command
         self.kind, self.counted = kind, 0.0
         if kind == "copilot":
-            command += copilot.flags(self.world, self.grants.get("network", True))
+            off = not self.fenced()
+            command += copilot.flags(self.world, self.grants.get("network", True), off)
             env = {**agent_env(), **copilot.environment(adapter_home(self.run, self.id)), **copilot.author(self.cwd)}
             try:
                 env |= await asyncio.to_thread(copilot.add_github, adapter_home(self.run, self.id), github.give, env["PATH"])
@@ -632,9 +635,12 @@ class Agent:
                 log(self.db, self.id, "github_login", problem=str(problem))
             copilot.check_settings(adapter_home(self.run, self.id),
                                    write_roots(self.run, self.id, self.grants.get("write", []), self.spec.get("cwd")),
-                                   self.grants.get("network", True))
+                                   self.grants.get("network", True), off)
             self._meter = copilot.Meter(self._prior_usage)  # Copilot counts from the start of its process
-            self.no_sandbox(copilot.sandbox_problem())
+            if off:
+                log(self.db, self.id, "no_sandbox", agents=[self.id], reason=copilot.NO_SANDBOX)
+            else:
+                self.no_sandbox(copilot.sandbox_problem())
         elif kind in (*ACP, "agy"):  # its own home (or TMPDIR) in the run; the model is chosen after session/new
             env = adapter_env(agent_env(), adapter_home(self.run, self.id), kind)
         else:
@@ -692,7 +698,7 @@ class Agent:
         return resumed
 
     def fenced(self):
-        """Is an OS sandbox of ours around it? A run frozen before this was recorded was sandboxed."""
+        """Is there a sandbox around it (see fence)? A run frozen before this was recorded was sandboxed."""
         return "sandbox" not in self.spec or bool(self.spec["sandbox"])
 
     async def prompt(self, text):
@@ -804,7 +810,7 @@ class Agent:
                 # roots: the same folders its OS sandbox lets it write
                 roots = write_roots(self.run, self.id, self.grants.get("write", []), self.spec.get("cwd"))
                 result, what = respond(message["params"], self.cwd, roots, self.grants.get("network", False), self.world,
-                                       sealed=getattr(self, "kind", None) == "copilot")
+                                       sealed=getattr(self, "kind", None) == "copilot" and self.fenced())
                 log(self.db, self.id, "permission", **what)
                 self.send({"id": message["id"], "result": result})
 
@@ -1289,6 +1295,7 @@ class PostOffice:
         self.templates = {t["id"]: t for t in swarm.get("templates") or []}
         self.shared = (swarm.get("swarm") or {}).get("shared") or []
         self.private = bool((swarm.get("swarm") or {}).get("private"))
+        self.copilot_unsandboxed = bool(swarm.get("copilot_unsandboxed"))
         self.project = swarm.get("project")
         self.max_agents = swarm.get("max_agents") or 8
         world = swarm.get("environment")
@@ -1469,9 +1476,9 @@ class PostOffice:
         team = [*self.agents, name]
         spec = {**template, "id": name, "parent": parent.id, "template": template["id"],
                 "adapter": adapter_of(template["command"]),
-                "sandbox": fence(adapter_of(template["command"])),
+                "sandbox": fence(adapter_of(template["command"]), self.copilot_unsandboxed),
                 "command": setup(self.folder, name, template["command"], can, self.private,
-                                 project=self.project),
+                                 project=self.project, off=self.copilot_unsandboxed),
                 "prompt": template["prompt"].rstrip() + "\n\n" + where_things_are(
                     self.folder, name, team, self.shared, can, self.start, self.templates, parent=parent.id,
                     project=self.project, private=self.private) + in_the_world(self.env_name),
@@ -2119,6 +2126,8 @@ def describe(type_, data):
         return f"\033[31merror: {data['error']}\033[0m"
     if type_ == "github_login":
         return f"\033[33m⚠ GitHub login: {data['problem']}\033[0m"
+    if type_ == "no_sandbox":
+        return f"\033[33m⚠ {data['reason']}\033[0m"
     if type_ == "sandbox_failed":
         return f"\033[31m✗ its sandbox did not run a command: {data['problem']}\033[0m"
     if type_ == "environment_state_refused":
@@ -2285,13 +2294,15 @@ def init():
 
 
 def unfenced(run_id):
-    """Say so on stderr when the run's Claude Code or Codex agents have no OS sandbox around them."""
+    """Say so on stderr when agents of the run have no sandbox around them."""
     from .sandbox import warning
 
     swarm = json.loads((RUNS / run_id / "swarm.json").read_text())
     agents = swarm["agents"]
-    if any(adapter_of(a["command"]) == "copilot" for a in [*agents, *swarm.get("templates", [])]) and copilot.sandbox_problem():
-        print(f"note: {copilot.sandbox_problem()}", file=sys.stderr)
+    if any(adapter_of(a["command"]) == "copilot" for a in [*agents, *swarm.get("templates", [])]):
+        said = copilot.NO_SANDBOX if swarm.get("copilot_unsandboxed") else copilot.sandbox_problem()
+        if said:
+            print(f"note: {said}", file=sys.stderr)
     if any(a.get("adapter") in SANDBOXED and not a.get("sandbox") for a in agents) and warning():
         print(f"note: {warning()}", file=sys.stderr)
 
@@ -2632,6 +2643,7 @@ def main():
             sys.exit(f"not resumed: {bad}")
         except PermissionError as walled:
             sys.exit(f"not resumed: can't write {walled.filename} (sandboxed?). Run the same command in a terminal.")
+        unfenced(args.id)
         if args.wait:
             if len(client_ids) == 1:
                 code, info = wait_steer(args.id, client_ids[0], wait_reply=True, timeout=args.timeout, after_id=after_id)

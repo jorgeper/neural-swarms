@@ -902,6 +902,7 @@ function feedRow(e) {
     case "budget_warning": return ["activity", "⚠ used 80% of its budget"];
     case "budget_exhausted": return ["activity", `<span class="bad">■ out of budget, stopped</span>`];
     case "agent_done": return ["activity", `✓ finished (${esc(e.stop)})`];
+    case "no_sandbox": return ["activity", `⚠ ${esc(e.reason)}`];
     case "sandbox_failed": return ["activity", `<span class="bad">✗ its sandbox did not run a command: ${esc(e.problem)}</span>`];
     case "agent_error": return ["activity", `<span class="bad">✗ error: ${esc(e.error)}</span>`];
   }
@@ -1029,6 +1030,7 @@ function appendEvent(ctx, e, replay = false) {
     case "budget_exhausted": note("error", `■ out of budget: ${k(e.tokens)} of ${k(e.budget)} tokens - stopped`); break;
     case "turn_end": note("sleep", `… ended turn ${e.turn} · asleep until a message arrives`); break;
     case "agent_done": note("done", `✓ finished (${esc(e.stop)}) · ${e.turns || 1} turns · ${k(e.tokens || 0)} tokens`); break;
+    case "no_sandbox": note("permission", `⚠ ${esc(e.reason)}`); break;
     case "sandbox_failed": note("error", `✗ its sandbox did not run a command: ${esc(e.problem)}`); break;
     case "agent_error": note("error", `✗ error: ${esc(e.error)}`); break;
   }

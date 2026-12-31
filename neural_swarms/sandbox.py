@@ -12,7 +12,8 @@ the machine (backend()):
             stand between them and your files.
 
 NEURAL_SWARMS_SANDBOX picks: `auto` (the default: the OS sandbox if there is one, else none, with
-a warning), `required` (refuse Claude Code and Codex agents without one) or `off` (never wrap).
+a warning), `required` (refuse Claude Code and Codex agents without one) or `off` (never wrap; at launch
+it also switches off the sandbox of Copilot agents, see copilot.py).
 """
 
 import functools

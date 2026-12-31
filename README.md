@@ -189,7 +189,7 @@ You can mix these in one swarm. GitHub Copilot agents have a sandbox of their ow
 | Linux | bubblewrap: `sudo apt install bubblewrap` (or `dnf install bubblewrap`) |
 | Windows | none |
 
-Without one (Windows, Linux without bubblewrap, or a container that won't let it run) Claude Code and Codex agents still run, and `validate` and `launch` warn you: only the harness's permission check, and Codex's own sandbox, limit what they write, and a shell command could get past them. Set `NEURAL_SWARMS_SANDBOX=required` to refuse to run them that way, or `off` to never sandbox them. In Docker, bubblewrap works for a non-root user with Docker's default settings, but not as root.
+Without one (Windows, Linux without bubblewrap, or a container that won't let it run) Claude Code and Codex agents still run, and `validate` and `launch` warn you: only the harness's permission check, and Codex's own sandbox, limit what they write, and a shell command could get past them. Set `NEURAL_SWARMS_SANDBOX=required` to refuse to run them that way, or `off` to never sandbox them, [nor GitHub Copilot agents](docs/sandbox.md#without-the-sandbox). In Docker, bubblewrap works for a non-root user with Docker's default settings, but not as root.
 
 | agent | `command` | runs on |
 |---|---|---|
@@ -198,7 +198,7 @@ Without one (Windows, Linux without bubblewrap, or a container that won't let it
 | Claude Code over ACP | `[claude-agent-acp]` | `ANTHROPIC_API_KEY` |
 | Codex over ACP | `[codex-acp]` | `OPENAI_API_KEY` |
 | Antigravity (`agy`) over ACP | `[agy, acp]` | your Google login |
-| GitHub Copilot over ACP | `[copilot, --acp]` | your Copilot login. Its commands run in Copilot's own sandbox, also on Windows |
+| GitHub Copilot over ACP | `[copilot, --acp]` | your Copilot login. Its commands run in Copilot's own sandbox, also on Windows, unless you switch it off |
 
 Set up the ones you want before you launch:
 
@@ -223,7 +223,7 @@ neural-swarm github status                # who, until when, and which repos
 neural-swarm github logout
 ```
 
-From then on every Copilot agent with a network can use `gh` and `git` with it. The tokens are in Windows Credential Manager, which its sandbox closes to the agent. The agent gets one token, for some hours at most; the harness renews it, and takes it away when the run ends. An agent can read that token and acts as you with it: what the app may do, and where, is the limit.
+From then on every Copilot agent with a network can use `gh` and `git` with it. The tokens are in Windows Credential Manager, which its sandbox closes to the agent (without the sandbox they are within its reach). The agent gets one token, for some hours at most; the harness renews it, and takes it away when the run ends. An agent can read that token and acts as you with it: what the app may do, and where, is the limit.
 
 **Through their CLIs**, Claude Code and Codex use the login you already have, and count against your plan's usage limits. The harness runs `claude -p` or `codex exec` once per turn and resumes the same session each time. Your own Claude Code user settings and Codex config are left out.
 
