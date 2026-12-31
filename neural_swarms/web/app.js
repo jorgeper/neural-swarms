@@ -102,11 +102,11 @@ function onEvent(e) {
     e.agents.forEach(agentFor);
     return touch();
   }
-  if (e.type === "run_done") { S.end = e.ts; S.final = e.stopped ? "stopped" : "finished"; drawAgentBar(); return touch(); }
+  if (e.type === "run_done") { S.end = e.ts; S.final = e.stopped ? "stopped" : e.outcome === "died" ? "died" : "finished"; if (e.why) cutOff(e); drawAgentBar(); return touch(); }
   if (e.type === "run_resumed") {
     S.end = null; S.final = null;
     for (const a of Object.values(S.agents)) {
-      if (a.state === "done" || a.state === "never started") { a.state = "dormant"; a.end = null; a.now = "asleep · resumable"; }
+      if (["done", "never started", "stopped"].includes(a.state)) { a.state = "dormant"; a.end = null; a.now = "asleep · resumable"; }
     }
     drawAgentBar();
     return touch();
@@ -264,6 +264,11 @@ async function openRun(runId) {
   refreshFiles();
   S.timers.push(setInterval(refreshFiles, 1500), setInterval(() => { drawVitals(); if (S.view?.kind === "overview" && !S.final) drawOverview(); if (S.view?.kind === "feed") tick(S.view.ctx); }, 1000));
   touch();
+}
+
+// The run was ended from outside: its agents had no chance to say that they stopped.
+function cutOff(e) {
+  for (const a of Object.values(S.agents)) if (["running", "sleeping"].includes(a.state)) { a.state = "stopped"; a.end = e.ts; a.now = e.why; }
 }
 
 function runState() {
@@ -463,7 +468,7 @@ function drawTimeline() {
       lanes += `<rect class="tk permission" x="${px - 3}" y="${py - 3}" width="6" height="6" transform="rotate(45 ${px} ${py})"/>`;
     }
     lanes += `<circle cx="${x(a.start)}" cy="${f}" r="2.6" fill="var(--ink)" stroke="${c}"/>`;
-    if (a.end) lanes += `<circle cx="${x(a.end)}" cy="${f}" r="3" fill="${a.state === "error" ? "var(--bad)" : "var(--ok)"}"/>`;
+    if (a.end) lanes += `<circle cx="${x(a.end)}" cy="${f}" r="3" fill="${["error", "stopped"].includes(a.state) ? "var(--bad)" : "var(--ok)"}"/>`;
 
     // arcs: this agent looking at a file or folder outside its own. Solid from the
     // moment another agent wrote what it found; dashed if it looked in a
@@ -546,7 +551,7 @@ function showTip(t) {
     const tok = (a.usage.filter((u) => u[0] <= t).pop() || [0, 0])[1];
     const act = a.acts.filter((x) => x.ts <= t).pop();
     const asleep = a.sleeps.some(([z0, z1]) => t >= z0 && t < (z1 ?? Infinity));
-    const what = !a.start || t < a.start ? "not started" : a.end && t >= a.end ? (a.state === "error" ? "✗ error" : "✓ finished") : asleep ? "… asleep, waiting for mail" : act ? act.label : "starting";
+    const what = !a.start || t < a.start ? "not started" : a.end && t >= a.end ? (a.state === "error" ? "✗ error" : a.state === "stopped" ? "■ stopped" : "✓ finished") : asleep ? "… asleep, waiting for mail" : act ? act.label : "starting";
     return `<div class="tip-row"><i style="background:${a.color}"></i><b>${esc(n)}</b><span>${k(tok)}</span><span class="what">${esc(what)}</span></div>`;
   }).join("");
   tip.hidden = false;
@@ -897,6 +902,7 @@ function feedRow(e) {
     case "budget_warning": return ["activity", "⚠ used 80% of its budget"];
     case "budget_exhausted": return ["activity", `<span class="bad">■ out of budget, stopped</span>`];
     case "agent_done": return ["activity", `✓ finished (${esc(e.stop)})`];
+    case "sandbox_failed": return ["activity", `<span class="bad">✗ its sandbox did not run a command: ${esc(e.problem)}</span>`];
     case "agent_error": return ["activity", `<span class="bad">✗ error: ${esc(e.error)}</span>`];
   }
 }
@@ -1023,6 +1029,7 @@ function appendEvent(ctx, e, replay = false) {
     case "budget_exhausted": note("error", `■ out of budget: ${k(e.tokens)} of ${k(e.budget)} tokens - stopped`); break;
     case "turn_end": note("sleep", `… ended turn ${e.turn} · asleep until a message arrives`); break;
     case "agent_done": note("done", `✓ finished (${esc(e.stop)}) · ${e.turns || 1} turns · ${k(e.tokens || 0)} tokens`); break;
+    case "sandbox_failed": note("error", `✗ its sandbox did not run a command: ${esc(e.problem)}`); break;
     case "agent_error": note("error", `✗ error: ${esc(e.error)}`); break;
   }
   if (replay) return;

@@ -33,6 +33,7 @@ Also usable from Python:  from neural_swarms.swarm import launch;  run_id = laun
 
 import argparse
 import asyncio
+import faulthandler
 import json
 import os
 import re
@@ -49,7 +50,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from . import copilot, github, providers
+from . import copilot, ending, github, providers
 from .config import PROJECT, Caps, grants, load, starters, total_budget
 from .home import HEARTBEAT, HOME, LOCK, LOG, REQUESTS, RUNS
 from .permissions import respond
@@ -431,7 +432,10 @@ def up(port=8642):
     for request in REQUESTS.glob("*.claimed"):  # claimed by a supervisor that died before starting it
         if not (RUNS / request.stem / "harness.pid").exists():
             request.rename(request.with_suffix(".json"))
-    running = {}
+    running = ending.at_start()  # started by an earlier supervisor, and still going
+    for run in RUNS.glob("*/"):
+        if run.name not in running:
+            forget_login(run.name)  # killed together with its supervisor: nobody took it
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # `neural-swarm down`
     try:
         supervise(url, running)
@@ -481,7 +485,7 @@ def supervise(url, running):
             print(f"▶ started {run_id}" + (f"    {url}/#/run/{run_id}" if url else ""), flush=True)
         for run_id, process in list(running.items()):
             if process.poll() is not None:
-                print(f"■ finished {run_id}", flush=True)
+                print(f"■ finished {run_id}: {ending.record(run_id, process.poll())}", flush=True)
                 forget_login(run_id)  # a run that was stopped or crashed had no chance to
                 del running[run_id]
         time.sleep(0.5)
@@ -591,6 +595,7 @@ class Agent:
         self.handling = []  # requests (expect_reply) shown to it and not yet settled: it owes replies
         self.may_reply = {}  # message id -> sender: what it may answer this turn, each once
         self.sends = 0  # messages sent in this turn
+        self.sandbox_said = set()  # what was logged about a sandbox that cannot run
         self.interrupted = False  # cancelled by an operator steer (--interrupt), not a failure
         # budget: tokens are neural-code's session totals (prompt + completion), across every turn
         self.budget = spec.get("budget_tokens") or 0
@@ -622,6 +627,7 @@ class Agent:
             except (github.LoginError, OSError) as problem:  # it can still do what needs no GitHub
                 log(self.db, self.id, "github_login", problem=str(problem))
             self._meter = copilot.Meter(self._prior_usage)  # Copilot counts from the start of its process
+            self.no_sandbox(copilot.sandbox_problem())
         elif kind in (*ACP, "agy"):  # its own home (or TMPDIR) in the run; the model is chosen after session/new
             env = adapter_env(agent_env(), adapter_home(self.run, self.id), kind)
         else:
@@ -699,6 +705,12 @@ class Agent:
             self._turn_usage = None
         self.count_tokens(every=0)  # the turn's last call is in the logs now
         return result
+
+    def no_sandbox(self, problem):
+        """Say, once for each reason, that Copilot's sandbox does not run this agent's commands."""
+        if problem and problem not in self.sandbox_said:
+            self.sandbox_said.add(problem)
+            log(self.db, self.id, "sandbox_failed", problem=problem)
 
     def _measured(self, session, used):
         """Copilot's tokens so far, as its Meter has them."""
@@ -807,6 +819,8 @@ class Agent:
         elif kind == "tool_call_update" and update.get("status") in ("completed", "failed"):
             log(self.db, self.id, "tool_result", call=update.get("toolCallId"), status=update["status"],
                 output=str(update.get("rawOutput") or "")[:2000])
+            if getattr(self, "kind", None) == "copilot":
+                self.no_sandbox(copilot.not_started(update.get("rawOutput")))
         if kind in ("tool_call", "tool_call_update"):
             self.count_tokens()
         if kind == "usage_update" and getattr(self, "kind", None) == "copilot":
@@ -2096,6 +2110,8 @@ def describe(type_, data):
         return f"\033[31merror: {data['error']}\033[0m"
     if type_ == "github_login":
         return f"\033[33m⚠ GitHub login: {data['problem']}\033[0m"
+    if type_ == "sandbox_failed":
+        return f"\033[31m✗ its sandbox did not run a command: {data['problem']}\033[0m"
     if type_ == "environment_state_refused":
         return f"\033[31m✗ its state is too big to show ({data['size']:,} characters, the limit is {data['limit']:,})\033[0m"
     if type_ == "project_changes":
@@ -2105,7 +2121,8 @@ def describe(type_, data):
     if type_ == "run_done":
         spent = f" · {data.get('tokens', 0):,} tokens · ${data['cost']:.3f}" if data.get("cost") else ""
         outcome = data.get("outcome") or ("stopped" if data["stopped"] else "quiescent")
-        return {"stopped": "stopped", "out of budget": "out of budget: everyone stopped"}.get(
+        return {"stopped": "stopped", "out of budget": "out of budget: everyone stopped",
+                "died": f"\033[31mdied: {data.get('why')}\033[0m"}.get(
             outcome, "quiescent: nobody working, no mail left") + spent
     return None
 
@@ -2168,7 +2185,10 @@ def summary(run_id):
                 out["project"] = data
             elif type_ == "run_done":
                 out.update(state="finished", outcome=data.get("outcome") or ("stopped" if data["stopped"] else "quiescent"),
-                           tokens=data.get("tokens"), cost=data.get("cost"))
+                           tokens=data.get("tokens"), cost=data.get("cost"), why=data.get("why"))
+                for agent in agents.values():
+                    if agent["state"] == "working":  # ended from outside: it could not say that it stopped
+                        agent["state"] = "stopped"
     finally:
         db.close()
     if (run / ".resuming").exists():
@@ -2205,6 +2225,8 @@ def show(info):
     lines = [f"{info['id']}: {info['state']}" + (f" ({info['outcome']})" if info.get("outcome") else "")]
     if info.get("cost") is not None:
         lines[0] += f" · {info.get('tokens') or 0:,} tokens · ${info['cost']:.3f}"
+    if info.get("why"):
+        lines.append(f"  {info['why']}")
     for agent in info.get("agents", []):
         how = agent.get("stop") or agent.get("error") or agent["state"]
         lines.append(f"  {agent['id']}: {how}")
@@ -2257,7 +2279,10 @@ def unfenced(run_id):
     """Say so on stderr when the run's Claude Code or Codex agents have no OS sandbox around them."""
     from .sandbox import warning
 
-    agents = json.loads((RUNS / run_id / "swarm.json").read_text())["agents"]
+    swarm = json.loads((RUNS / run_id / "swarm.json").read_text())
+    agents = swarm["agents"]
+    if any(adapter_of(a["command"]) == "copilot" for a in [*agents, *swarm.get("templates", [])]) and copilot.sandbox_problem():
+        print(f"note: {copilot.sandbox_problem()}", file=sys.stderr)
     if any(a.get("adapter") in SANDBOXED and not a.get("sandbox") for a in agents) and warning():
         print(f"note: {warning()}", file=sys.stderr)
 
@@ -2275,11 +2300,13 @@ def down():
 
 
 def stop(run_id):
-    pid = RUNS / run_id / "harness.pid"
-    if not pid.exists():
+    harness = ending.stop(run_id)
+    if not harness:
         sys.exit(f"{run_id} isn't running")
-    os.kill(int(pid.read_text()), signal.SIGTERM)
     print(f"stopping {run_id}")
+    if WINDOWS and not supervisor():  # nobody else sees it end
+        ending.record(run_id, harness.wait())
+        forget_login(run_id)
 
 
 def known_agents(run):
@@ -2623,6 +2650,7 @@ def main():
     elif args.command == "stop":
         stop(args.id)
     elif args.command == "run":
+        faulthandler.enable()  # a crash of Python itself leaves its reason in harness.log too
         asyncio.run(run_swarm(args.id))
 
 

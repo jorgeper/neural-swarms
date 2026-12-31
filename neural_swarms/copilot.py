@@ -13,6 +13,7 @@ differ from the other ACP agents:
   python -m neural_swarms.copilot        is Copilot logged in? Exit code 0 or 1. No prompt is sent
 """
 
+import ctypes
 import json
 import os
 import shutil
@@ -117,6 +118,27 @@ class Meter:
         # A call that was cut off is not in Copilot's totals, but it was made: the count never goes down.
         self.before["prompt_tokens"] += max(0, shown - self.process["prompt_tokens"] - self.process["completion_tokens"])
         return self.total()
+
+
+def sandbox_problem():
+    """Why Copilot's sandbox cannot run on this Windows, or None. It needs a function that older ones lack; one that
+    has it switched off is only found out when a command starts: see not_started."""
+    if sys.platform != "win32":
+        return None
+    try:
+        ctypes.WinDLL("processmodel.dll").CreateProcessSecurityEnvironment  # noqa: B018 - looked up, not called
+    except (OSError, AttributeError):
+        return ("Copilot's sandbox cannot run on this Windows: install the newest Windows update. "
+                "Until then every command of a Copilot agent fails; none runs outside the sandbox")
+    return None
+
+
+def not_started(output):
+    """What Copilot says in place of a command's output when its sandbox did not start the command, or None."""
+    said = output.get("content") if isinstance(output, dict) else None
+    if not isinstance(said, str) or not said.startswith("<error: "):
+        return None
+    return said.splitlines()[0].removeprefix("<error: ").removesuffix(">")[:500]
 
 
 def logged_in(wait=25):

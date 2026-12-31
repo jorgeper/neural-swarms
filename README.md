@@ -181,7 +181,7 @@ neural-swarm down                            # stop the background supervisor an
 
 ## Supported agents
 
-You can mix these in one swarm. The harness runs Claude Code and Codex agents in the OS sandbox the machine has:
+You can mix these in one swarm. GitHub Copilot agents have a sandbox of their own, also on Windows: see [docs/sandbox.md](docs/sandbox.md#github-copilot). The harness runs Claude Code and Codex agents in the OS sandbox the machine has:
 
 | OS | sandbox |
 |---|---|
@@ -189,7 +189,7 @@ You can mix these in one swarm. The harness runs Claude Code and Codex agents in
 | Linux | bubblewrap: `sudo apt install bubblewrap` (or `dnf install bubblewrap`) |
 | Windows | none |
 
-Without one (Windows, Linux without bubblewrap, or a container that won't let it run) they still run, and `validate` and `launch` warn you: only the harness's permission check, and Codex's own sandbox, limit what they write, and a shell command could get past them. Set `NEURAL_SWARMS_SANDBOX=required` to refuse to run them that way, or `off` to never sandbox them. In Docker, bubblewrap works for a non-root user with Docker's default settings, but not as root.
+Without one (Windows, Linux without bubblewrap, or a container that won't let it run) Claude Code and Codex agents still run, and `validate` and `launch` warn you: only the harness's permission check, and Codex's own sandbox, limit what they write, and a shell command could get past them. Set `NEURAL_SWARMS_SANDBOX=required` to refuse to run them that way, or `off` to never sandbox them. In Docker, bubblewrap works for a non-root user with Docker's default settings, but not as root.
 
 | agent | `command` | runs on |
 |---|---|---|

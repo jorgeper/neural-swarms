@@ -269,6 +269,9 @@ def shim():
     return built
 
 
+WITH_TOKEN = ("hosts.yml", "git.config", ".*.tmp")  # the last: a write that was cut off
+
+
 def holders():
     """The folder of every agent that has the login now, in all runs."""
     return [hosts.parent for hosts in RUNS.glob("*/homes/*/github/hosts.yml")]
@@ -313,15 +316,18 @@ def git_environment(folder):
 def take(folders):
     """Take the login from these agents."""
     for folder in folders:
-        for name in ("hosts.yml", "git.config"):
-            (folder / name).unlink(missing_ok=True)
+        for file in [f for pattern in WITH_TOKEN for f in folder.glob(pattern)]:
+            file.unlink(missing_ok=True)
 
 
 def take_from_run(run):
     """When a run is over, however it ended. The lock: a renewal must not write the files again."""
-    if sys.platform == "win32" and any(Path(run).glob("homes/*/github/hosts.yml")):
+    def left():
+        return {file.parent for pattern in WITH_TOKEN for file in Path(run).glob(f"homes/*/github/{pattern}")}
+
+    if sys.platform == "win32" and left():
         with lock():
-            take([hosts.parent for hosts in Path(run).glob("homes/*/github/hosts.yml")])
+            take(left())
 
 
 # ---------------------------------------------------------------- the commands

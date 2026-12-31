@@ -17,6 +17,7 @@ from pydantic import ValidationError
 
 from . import providers
 from .config import PROJECT, Caps, SwarmConfig, grants, load, rights, starters, total_budget
+from .copilot import sandbox_problem
 from .home import COMMANDS
 from .sandbox import SANDBOXED, adapter, check_platform, warning
 
@@ -258,6 +259,8 @@ def main(args=None):
     print(f"OK: {len(config.agents)} agents, {total_budget(config):,} tokens in total{pool}")
     if any(adapter(a.command) in SANDBOXED for a in [*config.agents, *config.templates]) and warning():
         print(f"note: {warning()}")
+    if any(adapter(a.command) == "copilot" for a in [*config.agents, *config.templates]) and sandbox_problem():
+        print(f"note: {sandbox_problem()}")
 
 
 if __name__ == "__main__":

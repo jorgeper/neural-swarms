@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from neural_swarms import copilot, sandbox, swarm
+from neural_swarms import copilot, sandbox, swarm, validate
 from neural_swarms.swarm import Agent, agent_for
 
 FAKE = r'''
@@ -29,6 +29,11 @@ for raw in sys.stdin:
     elif method == "session/set_config_option":
         record(set=[m["params"]["configId"], m["params"]["value"]]); send({"id": rid, "result": {}})
     elif method == "session/prompt":
+        if os.environ.get("FAKE_TOOL"):
+            for update in ({"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "ls"},
+                           {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed",
+                            "rawOutput": {"content": os.environ["FAKE_TOOL"]}}):
+                send({"method": "session/update", "params": {"sessionId": "s1", "update": update}})
         for used in (100, 120):
             send({"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "usage_update", "used": used, "size": 9}}})
         total = [total[0] + 225, total[1] + 10, total[2] + 90]      # from the start of the process; input has the cached in it
@@ -142,3 +147,62 @@ def test_it_commits_as_whoever_the_folder_says(tmp_path, monkeypatch):
         swarm.subprocess.run(["git", *words], cwd=tmp_path, check=True)
     assert copilot.author(tmp_path) == {"GIT_AUTHOR_NAME": "Ana", "GIT_COMMITTER_NAME": "Ana",
                                         "GIT_AUTHOR_EMAIL": "ana@example.com", "GIT_COMMITTER_EMAIL": "ana@example.com"}
+
+
+def sandbox_events(agent):
+    return [json.loads(d)["problem"] for (d,) in agent.db.execute("select data from events where type = 'sandbox_failed'")]
+
+
+def test_a_sandbox_that_does_not_start_a_command_is_reported_once(make, monkeypatch):
+    # The words of the real one, given a path it could not deny; it says so with status "completed".
+    monkeypatch.setenv("FAKE_TOOL", "<error: GenericFailure, Failed to prepare denied sandbox path X>\n<shellId: 0 completed with exit code 1>")
+    agent = make()
+    turns(agent, 2)
+    assert sandbox_events(agent) == ["GenericFailure, Failed to prepare denied sandbox path X"]
+    assert "did not run a command" in swarm.describe("sandbox_failed", {"problem": "x"})
+
+
+def test_a_command_that_only_fails_is_not_the_sandbox(make, monkeypatch):
+    monkeypatch.setenv("FAKE_TOOL", "error: no such file\n<shellId: 0 completed with exit code 1>")
+    agent = make()
+    turns(agent, 1)
+    assert sandbox_events(agent) == []
+
+
+def test_a_windows_without_the_sandbox_is_named_before_and_in_the_run(make, monkeypatch, capsys, tmp_path):
+    def lacks(name):
+        raise OSError(name)
+    monkeypatch.setattr(copilot.sys, "platform", "win32")
+    monkeypatch.setattr(copilot.ctypes, "WinDLL", lacks, raising=False)
+    monkeypatch.setattr(validate.shutil, "which", lambda name: name)
+    file = tmp_path / "swarm.yaml"
+    file.write_text("name: t\ngoal: g\nswarm: {budget_tokens: 1000}\nagents:\n"
+                    + "".join(f"  - {{id: {name}, command: [copilot, --acp], model: small, effort: low, budget_tokens: 500, prompt: hi}}\n"
+                              for name in ("me", "you")))
+    validate.main([str(file)])
+    said = capsys.readouterr().out
+    assert "OK: 2 agents" in said and "Copilot's sandbox cannot run on this Windows" in said
+    monkeypatch.setattr(copilot, "sandbox_problem", lambda: "too old")
+    agent = make()
+    turns(agent, 1)
+    assert sandbox_events(agent) == ["too old"]
+
+
+def test_it_is_not_signed_in_when_it_opens_no_session(tmp_path, monkeypatch):
+    answers = tmp_path / "fake.py"
+    answers.write_text("import json, sys\nfor raw in sys.stdin:\n    m = json.loads(raw)\n"
+                       "    ok = m['method'] == 'initialize' or 'yes' in sys.argv\n"
+                       "    print(json.dumps({'jsonrpc': '2.0', 'id': m['id'], **({'result': {}} if ok else {'error': {'code': -32000}})}), flush=True)\n")
+    real = copilot.subprocess.Popen
+    for word, signed_in in (("no", False), ("yes", True)):
+        monkeypatch.setattr(copilot.shutil, "which", lambda name: "copilot")
+        monkeypatch.setattr(copilot.subprocess, "Popen", lambda command, word=word, **more: real(
+            [sys.executable, str(answers), word] if command[0] == "copilot" else command, **more))
+        assert copilot.logged_in() is signed_in
+    monkeypatch.setattr(copilot.shutil, "which", lambda name: None)
+    assert copilot.logged_in() is False
+
+
+def test_providers_say_how_to_install_it(monkeypatch):
+    monkeypatch.setattr(swarm.providers.shutil, "which", lambda name: None)
+    assert "npm install -g @github/copilot" in swarm.providers.unavailable("copilot")
