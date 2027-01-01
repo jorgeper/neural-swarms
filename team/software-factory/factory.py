@@ -51,7 +51,7 @@ BLOCKED, FOLLOW_UP, LOG = "blocked", "follow-up", "team-log"
 OWN = {
     REVIEW[0]: "A reviewer is asked", REVIEW[1]: "The review found nothing that must be fixed",
     REVIEW[2]: "The review found something that must be fixed",
-    TEST[0]: "A tester is asked", TEST[1]: "Every line of Done when holds",
+    TEST[0]: "A tester is asked", TEST[1]: "Nothing that was tried failed: the test names what was not tried",
     TEST[2]: "A line of Done when does not hold",
     BLOCKED: "Waits for another issue, named in a comment",
     FOLLOW_UP: "Left over from a review: in nobody's queue until the owner says go",
@@ -114,9 +114,9 @@ TOOLS = [
                      "required": ["issue", "question"]}},
     {"name": "merge", "description": "Only the developer whose pull request it is: merge it into main. It must carry "
      "your label, `review-passed` and `test-passed`, name its issue with Refs, and not conflict with main. `see` says "
-     "what changed for a person who uses the project and how to see it in one minute. When the issue waits for the "
-     "owner's yes, nothing is merged: the owner is asked, and you call merge again once it is accepted. This is the "
-     "only way into main.",
+     "what changed for a person who uses the project, how to see it in one minute and, on a P0 or with "
+     "ask-before-merge, each line that was not tried. When the issue waits for the owner's yes, nothing is merged: the "
+     "owner is asked, and you call merge again once it is accepted. This is the only way into main.",
      "inputSchema": {"type": "object", "properties": {"pull": {"type": "integer", "description": "the pull request's number"},
                                                       "see": {"type": "string"}}, "required": ["pull", "see"]}},
     {"name": "close_shift", "description": "Only the lead: the shift is over. Call it after the report is in the "
@@ -217,7 +217,9 @@ def prepare():
                 raise RuntimeError(f"the project's repo on GitHub could not be found: {err[:200]}")
             a.repo = out
         for name, about in {**OWN, **{agent: "Whose it is" for agent in a.agents}}.items():
-            run("gh", "label", "create", name, "--description", about, "--color", "D4C5F9", "-R", a.repo)  # exists: fine
+            code, _, _ = run("gh", "label", "create", name, "--description", about, "--color", "D4C5F9", "-R", a.repo)
+            if code and name in OWN:   # exists: it gets today's description, and keeps the colour it has there
+                run("gh", "label", "edit", name, "--description", about, "-R", a.repo)
         if not gh("issue", "list", "--state", "open", "--label", LOG, "--json", "number"):
             gh("issue", "create", "--title", "The team's log", "--label", LOG, "--body",
                "**factory:** each shift's plan and report are comments here. It is nobody's work and is never closed.",

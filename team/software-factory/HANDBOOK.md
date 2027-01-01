@@ -95,8 +95,9 @@ and `accepted` comes before all of them: its pull request only needs `merge` cal
 
 **0. Its grades.** An issue needs a part "Done when": checks a tester can make with a script, a
 screenshot or a log. If it has none, `lead` asks a tester, who writes it into the issue with the tool
-`grades`. A `P1` or `P2` issue is then worked on. A **`P0` issue waits**: the tool asks the owner to
-approve, and nobody builds it until it has `grades-approved`. The tool `start` refuses it until then.
+`grades`: **about five checks**, the ones that matter most to a person who uses the project. A `P1` or
+`P2` issue is then worked on. A **`P0` issue waits**: the tool asks the owner to approve, and nobody
+builds it until it has `grades-approved`. The tool `start` refuses it until then.
 
 **1. Assigned.** `lead` sends a developer one message: which issue. A developer with nothing to do may
 take the first `queued` issue itself, and tells `lead`.
@@ -120,8 +121,9 @@ Its body: `Refs #<issue>` (never `Closes` or `Fixes`), what changes for a person
 each line of "Done when" with yes or no and what you saw, and how to see it in one minute. Then ask
 **one reviewer and one tester at the same time**, one message each: the pull request's number, what to
 look at, how to see it. Pick the one with fewer pull requests under its name on the board. No answer in
-five minutes: ask the other one. Leave your folder on that branch until the review is over: the reviewer
-reads the code there.
+five minutes, and its name is not on the pull request: ask the other one, and tell the first that it is
+not needed. Two testers never go through the same list for one pull request. Leave your folder on that
+branch until the review is over: the reviewer reads the code there.
 
 **4. One review.** The reviewer puts its name on the pull request and reads: the issue, `gh pr view` and
 `gh pr diff`, and the code around the change as it stands in the developer's folder
@@ -142,24 +144,28 @@ comment, within about 15 minutes:
 
 **5. Tested.** At the same time the tester puts its name on the pull request, gets the branch into
 its folder (`git fetch origin`, then `git checkout --detach origin/<the branch>`: git gives one
-branch to one folder only, and the developer's has it), and checks **every line of "Done when"**, really: by running what was built and looking at
-it, as "Try a change" in `d9r.md` says. Plus the **full test** of "Check it", and whatever a person
-would do first with the changed part. Within about 15 minutes. One comment: `**tester-1:** Test passed`
-or `Test failed`, with each line, yes or no, and what it saw. A line only the owner can check is said to
-be the owner's, and is not a fail. Labels: `test-passed` or `test-failed`; `needs-test` off. Then tell
-the developer.
+branch to one folder only, and the developer's has it), and checks the lines of "Done when", really: by
+running what was built and looking at it, as "Try a change" in `d9r.md` says. Plus the **full test** of
+"Check it", and whatever a person would do first with the changed part. **Each line is tried once**: it
+is repeated only for a fault that comes and goes, and `main` is run beside the change only when
+something fails. **At 15 minutes the test stops**, wherever it is. One comment on the pull request:
+`**tester-1:** Test passed` or `Test failed`, with each line, yes, no or **not tried**, and what it saw,
+and, when the time ended before the full test was run, that it was not run.
+The test passes when nothing that was tried failed: a line that was not tried does not hold up the merge,
+and nobody takes it for passed. A line only the owner can check is said to be the owner's, and is not a
+fail. Labels: `test-passed` or `test-failed`; `needs-test` off. Then tell the developer.
 
 **6. Fixed, once.** The developer fixes the must-fix points and what failed in the test, in one go,
 pushes, and tells both what to look at again. The reviewer then looks **only at those fixes**, and the
-tester repeats **only the lines that failed**. There is no second review: new findings wait for another
-day, unless the fix itself broke something a person meets. If it is still not right after this, call
-`lead`.
+same tester repeats **only the lines that failed**, within the limits of step 5, but a line that failed
+stays failed until it is tried again and holds. There is no second review: new findings wait for another
+day, unless the fix itself broke something a person meets. If it is still not right after this, call `lead`.
 
 **7. Merged.** When the pull request has both `review-passed` and `test-passed`, the developer brings
 its branch up to `origin/main`, runs the **full test** once more, since `main` has moved on since the
-tester ran it, and only when it passes calls the
-tool **`merge`** with its number, and with what changed and how to see it in one minute. Never
-`gh pr merge`. The tool marks the issue `ready`, and then one of two things happens:
+tester ran it, and only when it passes calls the tool **`merge`** with its number, and with what changed,
+how to see it in one minute and, on a `P0` or with `ask-before-merge`, each line that was not tried: the
+owner is asked to accept that text. Never `gh pr merge`. The tool marks the issue `ready`, and then one of two things happens:
 
 - **No gate:** it merges, closes the issue and tells `lead`. If it says the pull request conflicts with
   `main`: merge `origin/main` into your branch, run the check again, push, call `merge` again.
@@ -198,7 +204,9 @@ nothing anywhere else.
 - **When somebody is out** (an agent can fail, and may not come back after the program that runs the
   team was restarted): its work is handed on. A reviewer that does not answer in five minutes: ask the
   other. Both out: `lead` names a developer who did not write the change to review it, by the same
-  rules.
+  rules. A tester that is out is replaced by the other one, also when its name is already on the pull
+  request: it counts as out when its 15 minutes are over and it has written no result. The new one tries
+  only the lines that have no result yet and, in step 6, those that failed.
 
 ## Limits
 
