@@ -59,9 +59,12 @@ is tried once with the real one: a fake one proves only what we believe about it
 `software-factory`, in `team/software-factory/`.
 
 ## Release
-None yet: what is on `main` is what is used. This repo publishes nothing to PyPI, where the package `neural-swarms` is the
-original's. Its two workflows, `publish.yml` and `pages.yml`, were removed here: when a merge from the original brings
-one back or stops at it, it stays removed.
+With the `d9r:release` skill, from `main`. The version number is in `pyproject.toml` and in `uv.lock`, under
+`neural-swarms`: both get the new one. A release is a tag and a GitHub release in `jorgeper/neural-swarms`: push to
+`origin` only, and give every `gh release` call `--repo jorgeper/neural-swarms`.
+
+Nothing is published to PyPI, where the package `neural-swarms` is the original's. The workflows `publish.yml` and
+`pages.yml` were removed here: when a merge from the original brings one back or stops at it, it stays removed.
 
 ## Install
 The owner's only, and never while a team is at work anywhere on this machine: every project here uses the one engine.
