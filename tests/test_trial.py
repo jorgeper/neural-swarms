@@ -182,6 +182,7 @@ def runs_of(address):
         return {run["id"] for run in json.load(page)}
 
 
+@pytest.mark.slow
 def test_two_copies_are_up_at_once_and_each_is_cleaned_up_also_after_a_crash(two_copies):
     copies = []
     for code, said in two_copies:

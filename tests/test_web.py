@@ -20,7 +20,7 @@ def runs(tmp_path, monkeypatch):
 def address():
     server = web.ThreadingHTTPServer(("127.0.0.1", 0), web.Handler)
     server.daemon_threads = True
-    web.threading.Thread(target=server.serve_forever, daemon=True).start()
+    web.threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
     yield f"http://127.0.0.1:{server.server_port}"
     server.shutdown()
     server.server_close()

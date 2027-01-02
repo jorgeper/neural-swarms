@@ -3,6 +3,17 @@ import pytest
 from neural_swarms import providers
 
 
+def pytest_configure(config):
+    config.addinivalue_line("markers", "slow: takes seconds and comes late. With --dist loadgroup it begins first, not alone at the end")
+    config.addinivalue_line("markers", "xdist_group(name): of pytest-xdist, which may not be there")
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(config, items):
+    if getattr(config.option, "loadgroup", False):  # in a worker of pytest-xdist that gets its tests one at a time, not in chunks
+        items.sort(key=lambda item: item.get_closest_marker("slow") is None)
+
+
 @pytest.fixture(autouse=True)
 def providers_file(tmp_path_factory, monkeypatch):
     """Never the real one. Every provider is configured (with no keys to inject)."""

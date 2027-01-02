@@ -41,5 +41,6 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home, socket.soc
 print("PASSED: the supervisor starts, its page answers, and ls works", flush=True)
 
 left_out = ["@tests/fail-on-windows.txt"] if sys.platform == "win32" else []
-suite = subprocess.run([sys.executable, "-m", "pytest", "-q", "-n", "8", *left_out], cwd=Path(__file__).resolve().parent.parent)
+suite = subprocess.run([sys.executable, "-m", "pytest", "-q", "-n", "8", "--dist", "loadgroup", *left_out],
+                       cwd=Path(__file__).resolve().parent.parent)
 sys.exit("FAILED: the tests" if suite.returncode else None)

@@ -52,7 +52,7 @@ def test_served_with_the_bridge_and_no_rights(tmp_path, monkeypatch):
     monkeypatch.setattr(web, "RUNS", tmp_path)
     (tmp_path / "r1").mkdir()
     server = web.ThreadingHTTPServer(("127.0.0.1", 0), web.Handler)
-    web.threading.Thread(target=server.serve_forever, daemon=True).start()
+    web.threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
 
     def get(path):
         with urllib.request.urlopen(f"http://127.0.0.1:{server.server_port}{path}") as answer:

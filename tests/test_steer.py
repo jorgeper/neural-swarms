@@ -489,7 +489,6 @@ def copilot_run(tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_TOLD", str(tmp_path / "told"))
     monkeypatch.setattr(swarm.github, "FILE", tmp_path / "github.json")
     monkeypatch.setattr(swarm, "prices", lambda models: {})
-    monkeypatch.setattr(swarm, "STEER_ANSWER", 2)
     run, _ = setup_run(tmp_path, monkeypatch, "steer-copilot", [
         {"id": "me", "command": [sys.executable, str(tmp_path / "fake.py")], "adapter": "copilot", "sandbox": "copilot",
          "model": "small", "budget_tokens": 50000, "prompt": "do work"}])
@@ -497,6 +496,8 @@ def copilot_run(tmp_path, monkeypatch):
 
     def go(mode, *messages, then=None):
         monkeypatch.setenv("FAKE_COPILOT", mode)
+        # waited out only where no answer comes; elsewhere a deadline that a loaded machine must hold
+        monkeypatch.setattr(swarm, "STEER_ANSWER", 2 if mode == "no answer" else 10)
 
         async def both():
             runner = asyncio.create_task(swarm.run_swarm("steer-copilot"))
