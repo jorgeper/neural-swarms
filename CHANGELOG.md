@@ -4,6 +4,8 @@ What changed in this version of neural-swarms, newest first.
 
 ## Unreleased
 
+- An agent reads what came in during its turn in the order in which it came, also when you sent it a message with `neural-swarm send`. Notices, such as "ended its turn without replying", moved ahead of older messages then.
+
 ## 0.3.0 - 2027-01-01
 
 - A message you send with `neural-swarm send` reaches a GitHub Copilot agent while it works, as it does a Claude Code agent. Until now it waited for the end of the turn. A Copilot that can't do this, or whose turn is just over, reads it in its next turn.
