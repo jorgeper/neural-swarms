@@ -38,14 +38,37 @@ MAX_STEER = 32 * 1024
 
 
 def read_db(run_id):
+    """The run's log, or None while the run is still starting: the file is there a moment before its table is."""
     path = RUNS / run_id / "events.db"
-    return sqlite3.connect(f"file:{path}?mode=ro", uri=True) if path.exists() else None
+    if not path.exists():
+        return None
+    db, ready = sqlite3.connect(f"file:{path}?mode=ro", uri=True), None
+    try:
+        ready = db.execute("select 1 from sqlite_master where type = 'table' and name = 'events'").fetchone()
+    finally:
+        if not ready:
+            db.close()
+    return db if ready else None
+
+
+def read_swarm(run_id):
+    """The run's swarm.json, or nothing while the launch has not written all of it yet."""
+    run = RUNS / run_id
+    started = (run / "events.db").exists()  # asked first: the launch may get there while we read
+    try:
+        return json.loads((run / "swarm.json").read_text())
+    except FileNotFoundError:
+        return {}
+    except ValueError:
+        if started:
+            raise
+        return {}
 
 
 def run_info(run_id):
     """What the runs list shows: state, agents, when it started."""
     run = RUNS / run_id
-    swarm = json.loads((run / "swarm.json").read_text()) if (run / "swarm.json").exists() else {}
+    swarm = read_swarm(run_id)
     info = {"id": run_id, "name": swarm.get("name"), "goal": swarm.get("goal"),
             "agents": len(swarm.get("agents", [])), "started": run.stat().st_mtime, "state": "waiting"}
     db = read_db(run_id)
@@ -75,7 +98,7 @@ def files(run_id):
         rel = path.relative_to(run)
         if path.is_file() and not rel.name.startswith("events.db") and rel.parts[0] not in PRIVATE:
             stat = path.stat()
-            out.append({"path": str(rel), "size": stat.st_size, "mtime": stat.st_mtime})
+            out.append({"path": rel.as_posix(), "size": stat.st_size, "mtime": stat.st_mtime})
     return out
 
 
@@ -91,8 +114,13 @@ def inside(run_id, rel):
 def renderer(run_id, default=False):
     """The run's renderer (or ours), with the bridge that gives it `swarm` placed before its own scripts."""
     page = RUNS / run_id / "renderer.html"
-    text = (PAGE.parent / "renderer.html" if default or not page.is_file() else page).read_text()
-    bridge = f"<script>\n{(PAGE.parent / 'bridge.js').read_text()}\n</script>"
+    if default or not page.is_file():
+        page = PAGE.parent / "renderer.html"
+    try:
+        text = page.read_text(encoding="utf-8")
+    except UnicodeDecodeError:  # the swarm's own, which launch wrote in this machine's encoding
+        text = page.read_text(errors="replace")
+    bridge = f"<script>\n{(PAGE.parent / 'bridge.js').read_text(encoding='utf-8')}\n</script>"
     for tag in (r"<head(\s[^>]*)?>", r"<html(\s[^>]*)?>", r"<!doctype[^>]*>"):
         if found := re.search(tag, text, re.I):
             return text[:found.end()] + bridge + text[found.end():]
