@@ -22,7 +22,7 @@ import tempfile
 from pathlib import Path
 from urllib.parse import quote
 
-from playwright.sync_api import Error, sync_playwright
+from playwright.sync_api import Error, Page, sync_playwright
 
 STEPS = {"click": 1, "press": 1, "see": 1, "fill": 2, "picture": 1, "go": 1}
 WAIT = 10_000  # milliseconds, for anything that should show up
@@ -35,7 +35,7 @@ class Failed(Exception):
 
 
 class Driver:
-    def __init__(self, page, address, folder):
+    def __init__(self, page: Page, address, folder):
         self.page, self.address, self.folder, self.errors = page, address.split("#")[0].rstrip("/"), folder, []
         page.set_default_timeout(WAIT)
         page.on("pageerror", lambda error: self.errors.append(str(error)))
@@ -140,6 +140,7 @@ def drive(address, words=(), run=None, folder=None):
                 driver.picture("list")
                 driver.open_run(run)
                 driver.picture("run")
+                driver.check("the picture run")
                 for step in steps:
                     driver.step(*step)
             except Failed as why:

@@ -76,6 +76,18 @@ def test_it_says_why_it_fails(changed, steps, why, serve, tmp_path):
         page.drive(serve(**changed), steps, folder=tmp_path)
 
 
+@pytest.mark.parametrize("steps, name", [([], "run"), (["picture", "last"], "last")])
+def test_an_error_during_the_last_picture_counts(steps, name, serve, tmp_path, monkeypatch):
+    def screenshot(self, path, **more):
+        if path.stem == name:
+            self.evaluate("console.error('late')")
+        return real(self, path=path, **more)
+    real = page.Page.screenshot
+    monkeypatch.setattr(page.Page, "screenshot", screenshot)
+    with pytest.raises(page.Failed, match=f"picture {name}: the browser's console has an error:\n  late"):
+        page.drive(serve(), steps, folder=tmp_path)
+
+
 def test_a_picture_that_fails_does_not_hide_why(serve, tmp_path, monkeypatch):
     monkeypatch.setattr(page, "PICTURE", 1)
     with pytest.raises(page.Failed, match="the page shows no runs\nno picture failed: .*Timeout"):
