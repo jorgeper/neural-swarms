@@ -622,6 +622,7 @@ class Agent:
         self.interrupted = False  # cancelled by an operator steer (--interrupt), not a failure
         self.steerable = False  # its program says it can add a message to a running turn (Copilot)
         self.steering = []  # what it was asked to add to this turn, and may not have answered yet
+        self.taken = []  # (message, client_id) of what it said it took into this turn
         # budget: tokens are neural-code's session totals (prompt + completion), across every turn
         self.budget = spec.get("budget_tokens") or 0
         self.price = None  # $ per token, if known
@@ -829,6 +830,8 @@ class Agent:
                     future.set_exception(RuntimeError(message["error"].get("message")))
                 else:
                     future.set_result(message["result"])
+                if future in self.steering:
+                    await asyncio.sleep(0)  # PostOffice.steered logs it now: before what the agent says next
             elif message["method"] == "session/update":
                 self.on_update(message["params"]["update"])
             elif message["method"] == "session/request_permission":
@@ -910,6 +913,21 @@ class Agent:
             for answer in asked:
                 answer.cancel()
             await asyncio.sleep(0)  # lets what waits on a cancelled one (PostOffice.steered) run
+
+    async def dropped(self):
+        """What it took into the turn that is over, and never read: an interrupt came first. Only Copilot's record
+        tells, and the last of it may still have to be written. Without a record: all, as twice is better than never."""
+        taken, self.taken = self.taken, []
+        if not taken or not self.interrupted:
+            return []
+        deadline = time.monotonic() + STEER_ANSWER
+        while True:
+            read, cancelled = await asyncio.to_thread(copilot.read_in_turn, adapter_home(self.run, self.id), self.session)
+            left = [(m, client_id) for m, client_id in taken
+                    if not any(steer_prompt(m["id"], m["from"], m["text"]) in text for text in read)]
+            if not left or cancelled or time.monotonic() > deadline:
+                return left
+            await asyncio.sleep(0.05)
 
 
 # The `claude` CLI's built-in tools a swarm agent needs. Its scheduling and notification tools
@@ -1755,14 +1773,18 @@ class PostOffice:
         else:
             taken = recipient.state == "busy" and recipient.steer(steer_prompt(msg_id, sender, text))
             if isinstance(taken, asyncio.Future):
-                # An interrupt sent before the answer came also dropped the message, whatever the answer says.
-                taken.add_done_callback(lambda answer: self.steered(
-                    message, client_id, copilot.took(answer) and not recipient.interrupted))
+                def answered(answer):
+                    inline = copilot.took(answer)
+                    if inline:
+                        recipient.taken.append((message, client_id))
+                    self.steered(message, client_id, inline)
+                taken.add_done_callback(answered)
             else:
                 self.steered(message, client_id, taken)
 
     def steered(self, message, client_id, inline):
-        """A steering message is in the running turn (inline), or it goes in the inbox."""
+        """A steering message is in the running turn (inline), or it goes in the inbox. Inbox after inline: an
+        interrupt ended the turn before the agent read it."""
         log(self.db, message["to"], "steer", msg=message["id"], client_id=client_id, sender=message["from"],
             text=message["text"], mode="inline" if inline else "inbox")
         if not inline:
@@ -1917,6 +1939,8 @@ class PostOffice:
             agent.flush()
             why = "timed out" if isinstance(failure, TimeoutError) else f"{type(failure).__name__}: {failure}"
         await agent.settle_steering()  # while it is busy still: what it did not take waits for its next turn
+        for message, client_id in await agent.dropped():
+            self.steered(message, client_id, False)
         self.collect(agent)  # what it sent before the turn ended counts - before anything else
         interrupted = agent.interrupted and not agent.exhausted and agent.state != "failed"
         agent.interrupted = False
@@ -2600,7 +2624,9 @@ def wait_steer(run_id, client_id, wait_reply=False, timeout=120, after_id=0):
                         return 1, {"id": run_id, "client_id": client_id, "state": "finished",
                                    "reason": "run finished before message was delivered"}
                     continue
-                if started_id is None:
+                if kind == "steer" and data.get("client_id") == client_id:  # an interrupt dropped it: see steered
+                    mode, started_id, lines = data.get("mode"), None, []
+                elif started_id is None:
                     if kind == "turn_start" and who == target and msg_id in (data.get("messages") or []):
                         started_id = ev_id
                     elif (kind in ("agent_done", "agent_error") and who == target) or (

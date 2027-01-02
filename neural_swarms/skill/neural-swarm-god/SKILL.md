@@ -72,8 +72,9 @@ launch it; the harness runs it.
    cost, and what the agents said in the end, and where their work is. For a
    project swarm, list the files it changed (`wait` prints them).
    `neural-swarm send <id> <agent> "<message>"` sends a steering message to a
-   running agent (inline mid-turn on `claude` and `copilot`, queued for its next
-   turn on all others; add `--interrupt` to cancel the current turn and deliver
+   running agent (inline mid-turn on `claude`, and on `copilot` if its version
+   supports it and takes the message into the running turn; otherwise queued for
+   its next turn; add `--interrupt` to cancel the current turn and deliver
    immediately, `--wait` to block for its reply, `--from god` to tag yourself).
    `neural-swarm resume <id> <agent> "<message>"` (or `-m a="..." -m b="..."`)
    wakes a **finished** swarm by messaging one or more agents — each resumes its

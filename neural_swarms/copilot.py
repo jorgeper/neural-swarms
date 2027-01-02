@@ -122,12 +122,36 @@ def can_steer(started):
 
 
 def took(answer):
-    """Is the message in the turn? answer: the finished future of a `_session/steering`. Only "injected" is a yes: no
-    turn running ("promptRequired"), an error, no answer or any other one means that it has to be sent another way."""
+    """Did it take the message? answer: the finished future of a `_session/steering`. Only "injected" is a yes: no
+    turn running ("promptRequired"), an error, no answer or any other one means that it has to be sent another way.
+    It reads what it took before its next call to the model; a turn that is cancelled first drops it: see read_in_turn."""
     if answer.cancelled() or answer.exception():
         return False
     said = answer.result()
     return isinstance(said, dict) and said.get("outcome") == "injected"
+
+
+def read_in_turn(home_dir, session):
+    """From Copilot's own record of a session: the messages that were added to a running turn and that the model got,
+    and whether the record of the last turn ends with a cancel (nothing more comes then)."""
+    read, cancelled = [], False
+    try:
+        lines = (Path(home_dir) / ".copilot" / "session-state" / session / "events.jsonl").read_bytes().splitlines()
+    except OSError:
+        return read, cancelled
+    for line in lines:
+        try:
+            event = json.loads(line)
+            kind, data = event["type"], event.get("data") or {}
+            if kind == "abort":
+                cancelled = True
+            elif kind == "user.message" and data.get("delivery") == "steering":
+                read.append(str(data.get("content")))
+            elif kind == "user.message":
+                cancelled = False  # a new turn
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue  # the last line may be half written
+    return read, cancelled
 
 
 class Meter:

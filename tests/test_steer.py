@@ -362,7 +362,7 @@ def test_send_validation_and_web_endpoint(tmp_path, monkeypatch):
 # ---------------------------------------------------------------- GitHub Copilot: its program answers whether it took it
 
 # Its first turn lasts until a steering message comes, and FAKE_COPILOT says what becomes of that message.
-# The answers are those of the real Copilot 1.0.129. What it is told goes in FAKE_TOLD, a JSON line each.
+# The answers and the record are those of the real Copilot 1.0.129. What it is told goes in FAKE_TOLD, a JSON line each.
 FAKE_COPILOT = r'''
 import json, os, queue, sys, threading, time
 
@@ -375,6 +375,12 @@ def send(**m):
 def say(text):
     send(method="session/update", params={"sessionId": "s1", "update": {
         "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text + "\n"}}})
+
+def record(kind, **data):
+    folder = os.path.join(os.environ["COPILOT_HOME"], "session-state", "s1")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "events.jsonl"), "a") as f:
+        f.write(json.dumps({"type": kind, "data": data}) + "\n")
 
 def tell(how, m):
     told.write(json.dumps([how, m["params"]["prompt"][0]["text"]]) + "\n"); told.flush()
@@ -394,6 +400,7 @@ while (m := lines.get()) is not None:
     elif method == "session/prompt":
         turn += 1
         tell("prompt", m)
+        record("user.message", content=m["params"]["prompt"][0]["text"], delivery="idle")
         end = lambda why="end_turn": send(id=rid, result={"stopReason": why})
         if turn > 1:
             if unanswered:
@@ -410,10 +417,12 @@ while (m := lines.get()) is not None:
         assert steer["method"] == "_session/steering" and steer["params"]["sessionId"] == "s1", steer
         tell("steer", steer)
         if mode == "injected":
-            send(id=steer["id"], result={"outcome": "injected"})
-            time.sleep(0.3)
-            say("SAME TURN")
-            end()
+            sys.stdout.write("".join(json.dumps({"jsonrpc": "2.0", **x}) + "\n" for x in (  # all at once
+                {"id": steer["id"], "result": {"outcome": "injected"}},
+                {"method": "session/update", "params": {"sessionId": "s1", "update": {
+                    "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "SAME TURN\n"}}}},
+                {"id": rid, "result": {"stopReason": "end_turn"}})))
+            sys.stdout.flush()
         elif mode == "turn over":
             end()
             time.sleep(0.8)
@@ -427,10 +436,18 @@ while (m := lines.get()) is not None:
         elif mode == "no answer":
             unanswered = steer["id"]
             end()
-        elif mode == "interrupted":
+        elif mode in ("dropped", "dropped, answered late", "read", "read, answered late"):
+            late = mode.endswith("late")
+            if not late:
+                send(id=steer["id"], result={"outcome": "injected"})
             assert lines.get()["method"] == "session/cancel"
-            send(id=steer["id"], result={"outcome": "injected"})
+            if late:
+                send(id=steer["id"], result={"outcome": "injected"})
             end("cancelled")
+            time.sleep(0.3)  # its record comes a little later
+            if mode.startswith("read"):
+                record("user.message", content=steer["params"]["prompt"][0]["text"], delivery="steering")
+            record("abort", reason="user_abort")
         elif mode == "crash":
             sys.exit(3)
 '''
@@ -491,14 +508,21 @@ def test_a_copilot_that_does_not_announce_it_is_not_asked(copilot_run):
     assert [how for how, _ in told] == ["prompt", "prompt"] and told[1][1].count("use schema v2") == 1
 
 
-def test_a_message_that_an_interrupt_overtook_is_still_read(copilot_run):
-    """The real one says "injected" and then drops the message with the turn, when both come at once."""
-    code, info, told, run = copilot_run("interrupted", ("use schema v2", False), ("no, v3", True))
-    assert (code, info["mode"]) == (0, "interrupt")
-    last = told[-1]
-    assert last[0] == "prompt" and last[1].count("use schema v2") == 1
-    assert last[1].index("use schema v2") < last[1].index("no, v3")
-    assert {d["text"]: d["mode"] for _, _, d in events(run, "steer")} == {"use schema v2": "inbox", "no, v3": "interrupt"}
+@pytest.mark.parametrize("mode", ["dropped", "dropped, answered late", "read", "read, answered late"])
+def test_a_message_that_an_interrupt_overtook_is_read_once(copilot_run, mode):
+    """The real one says "injected" as soon as it has the message, and drops it if the turn is cancelled before the
+    model gets it. Only its record tells which of the two it was."""
+    code, info, told, run = copilot_run(mode, ("use schema v2", False), ("no, v3", True))
+    assert (code, info["mode"], info["reply"]) == (0, "interrupt", "SECOND TURN")
+    assert [how for how, _ in told] == ["prompt", "steer", "prompt"] and told[2][1].count("no, v3") == 1
+    steers = [(d["text"], d["mode"]) for _, _, d in events(run, "steer")]
+    if mode.startswith("read"):
+        assert "use schema v2" not in told[2][1] and ("use schema v2", "inbox") not in steers
+    else:
+        assert told[2][1].count("use schema v2") == 1 and steers[-1] == ("use schema v2", "inbox")
+        assert told[2][1].index("use schema v2") < told[2][1].index("no, v3")
+        first = next(d["client_id"] for _, _, d in events(run, "steer") if d["text"] == "use schema v2")
+        assert swarm.wait_steer("steer-copilot", first, True, 5)[1]["reply"] == "SECOND TURN"
     assert [d["stop"] for _, _, d in events(run, "turn_end")] == ["interrupted", "end_turn"]
 
 

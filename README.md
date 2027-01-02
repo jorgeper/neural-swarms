@@ -179,7 +179,7 @@ neural-swarm stop <id>                       # stop one early
 neural-swarm down                            # stop the background supervisor and web view
 ```
 
-A message you `send` reaches a Claude Code or GitHub Copilot agent while it works. Every other agent reads it in its next turn, unless you add `--interrupt`, which ends the turn it is in.
+A message you `send` reaches an agent of the `claude` kind (Claude Code through its CLI) while it works. So it does a GitHub Copilot agent, if its version of Copilot supports that and takes the message into the turn it is in. In every other case, also for Claude Code over ACP, the agent reads it in its next turn. `--interrupt` ends the turn it is in, so that the next one starts now.
 
 ## Supported agents
 
