@@ -62,7 +62,7 @@ def copies(tmp_path, monkeypatch):
     packages = next((tmp_path / "venv").glob("Lib/site-packages" if WINDOWS else "lib/python*/site-packages"))
     (packages / "needs.pth").write_text(str(Path(pydantic.__file__).parent.parent))
     for folder in (tmp_path / "clone", packages):
-        shutil.copytree(PACKAGE, folder / "neural_swarms", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(PACKAGE, folder / "neural_swarms")
         (folder / "neural_swarms" / "__init__.py").write_text(NOTE)
         engine = folder / "neural_swarms" / "swarm.py"  # a supervisor that `launch` starts takes the usual port: not here
         engine.write_text(engine.read_text(encoding="utf-8").replace("8642", port), encoding="utf-8")
@@ -76,6 +76,18 @@ def copies(tmp_path, monkeypatch):
         monkeypatch.setenv(name, str(value))
     yield tmp_path / "clone", packages, python
     trial.end_processes(home)
+
+
+def logged(run, kind):
+    """What the run has logged of this kind. Nothing while its database is being made."""
+    try:
+        db = sqlite3.connect(f"{(run / 'events.db').as_uri()}?mode=ro", uri=True)
+        try:
+            return [json.loads(data) for (data,) in db.execute("select data from events where type = ?", [kind])]
+        finally:
+            db.close()
+    except sqlite3.OperationalError:
+        return []
 
 
 @pytest.mark.parametrize("which", ["installed", "clone"])
@@ -102,20 +114,14 @@ def test_every_process_runs_the_code_of_the_command_that_was_called(copies, tmp_
         ran = subprocess.run([python, program, *words], cwd=clone, capture_output=True, encoding="utf-8", timeout=60, **more)
         assert ran.returncode == 0, ran.stdout + ran.stderr
         return ran.stdout
-    run_id = call(command, "launch", "-", input=swarm).strip()
-    ended = json.loads(call(command, "wait", run_id, "--timeout", "40", "--json"))
+    run = tmp_path / "home" / "runs" / call(command, "launch", "-", input=swarm).strip()
     call(status)
+    trial.wait_for("the end of the run", lambda: logged(run, "run_done"), 60)
 
-    run = tmp_path / "home" / "runs" / run_id
     notes = [json.loads(note.read_text()) for note in (tmp_path / "notes").iterdir()]
     for process in ("launch", "up", "run", "mailbox.py", "neural_swarms.copilot"):
-        assert [Path(n["code"]) for n in notes if process in {Path(word).name for word in n["words"]}] == [code], (process, ended)
+        assert [Path(n["code"]) for n in notes if process in {Path(word).name for word in n["words"]}] == [code], process
     helpers = json.loads((run / "agents" / "me" / "helpers.json").read_text())
     assert {name: Path(file) for name, file in helpers.items()} == {"swarm": code / "mailbox.py", "world": code / "envlink.py"}
-
-    db = sqlite3.connect(run / "events.db")
-    try:
-        [(said,)] = db.execute("select data from events where type = 'environment_start'")
-    finally:
-        db.close()
-    assert json.loads(said)["server"] == {"name": "beside", "folder": str(run / "environment")}
+    [world] = logged(run, "environment_start")
+    assert world["server"] == {"name": "beside", "folder": str(run / "environment")}
