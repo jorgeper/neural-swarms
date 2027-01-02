@@ -179,6 +179,8 @@ neural-swarm stop <id>                       # stop one early
 neural-swarm down                            # stop the background supervisor and web view
 ```
 
+A message you `send` reaches an agent of the `claude` kind (Claude Code through its CLI) while it works. So it does a GitHub Copilot agent, if its version of Copilot supports that and takes the message into the turn it is in. In every other case, also for Claude Code over ACP, the agent reads it in its next turn. `--interrupt` ends the turn it is in, so that the next one starts now.
+
 ## Supported agents
 
 You can mix these in one swarm. GitHub Copilot agents have a sandbox of their own, also on Windows: see [docs/sandbox.md](docs/sandbox.md#github-copilot). The harness runs Claude Code and Codex agents in the OS sandbox the machine has:

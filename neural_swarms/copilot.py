@@ -1,6 +1,6 @@
 """GitHub Copilot CLI as a swarm agent: what is its own about it.
 
-It is driven over ACP (`copilot --acp`) by swarm.Agent, on the login it already has. Three things
+It is driven over ACP (`copilot --acp`) by swarm.Agent, on the login it already has. Four things
 differ from the other ACP agents:
 
   sandbox   Its shell commands run in Copilot's own sandbox, which also works on Windows. By default
@@ -10,6 +10,7 @@ differ from the other ACP agents:
   tools     The harness's MCP servers run outside that sandbox: they write in the run, where the agent
             may not. Copilot's questions name a tool without its server, so flags() allows ours by server.
   tokens    Its totals come at the end of a turn and count from the start of its process: see Meter.
+  steering  It can take a message into a running turn, when it says so (can_steer), and answers whether it did (took).
 
   python -m neural_swarms.copilot        is Copilot logged in? Exit code 0 or 1. No prompt is sent
 """
@@ -111,6 +112,46 @@ def flags(world=None, network=True, off=False):
     Without a network its own web tool, which is not a command, is not there."""
     return [*([] if off else ["--sandbox"]), "--disable-builtin-mcps", "--allow-tool=swarm", *([f"--allow-tool={world}"] if world else []),
             *([] if network else ["--excluded-tools=web_fetch"])]
+
+
+def can_steer(started):
+    """Does its answer to `initialize` say that it takes a message into a running turn (`_session/steering`)?"""
+    meta = started.get("_meta") if isinstance(started, dict) else None
+    steering = meta.get("steering") if isinstance(meta, dict) else None
+    return isinstance(steering, dict) and steering.get("supported") is True
+
+
+def took(answer):
+    """Did it take the message? answer: the finished future of a `_session/steering`. Only "injected" is a yes: no
+    turn running ("promptRequired"), an error, no answer or any other one means that it has to be sent another way.
+    It reads what it took before its next call to the model; a turn that is cancelled first drops it: see read_in_turn."""
+    if answer.cancelled() or answer.exception():
+        return False
+    said = answer.result()
+    return isinstance(said, dict) and said.get("outcome") == "injected"
+
+
+def read_in_turn(home_dir, session):
+    """From Copilot's own record of a session: every message the model got, and whether the record of the last turn
+    ends with a cancel (nothing more comes then). One that was added to a running turn is there as "steering", or as
+    "queued" when it came during the last text of the turn: the model has both, so how it came is not asked."""
+    read, cancelled = [], False
+    try:
+        lines = (Path(home_dir) / ".copilot" / "session-state" / session / "events.jsonl").read_bytes().splitlines()
+    except OSError:
+        return read, cancelled
+    for line in lines:
+        try:
+            event = json.loads(line)
+            kind, data = event["type"], event.get("data") or {}
+            if kind == "abort":
+                cancelled = True
+            elif kind == "user.message":
+                read.append(str(data.get("content")))
+                cancelled = False  # a new turn, or more of this one
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue  # the last line may be half written
+    return read, cancelled
 
 
 class Meter:
