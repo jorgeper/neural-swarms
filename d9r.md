@@ -42,6 +42,22 @@ Every change brings its own unit tests, and a fix brings a test that fails witho
 login: an agent program is played by a fake one, as in `tests/fake_acp_agent.py`. Nobody weakens or removes a test to
 make a change pass.
 
+## It works on Windows and on a Mac
+The owner works on either, one at a time, and no machine tests the other one for you. So a change is made for both (and for
+Linux), and before it is done its diff is read once more with the other system in mind:
+
+- **Files**: `pathlib`, `Path.home()` and `tempfile`, never a `\`, a drive letter or `/tmp` written out. New code reads and
+  writes text with `encoding="utf-8"`, which is not what Windows does by itself. Two paths are compared after `resolve()`:
+  a Mac's temporary folder is a link.
+- **Programs**: signals, process groups, file locks, and how a program is started and ended, differ. What only one system has
+  stands behind a check of the system, with what the others do beside it, and so does the import of a module that only one
+  has, such as `fcntl` or `msvcrt`. A process can end between being listed and being asked something.
+- **The sandbox** is another one on each system, and Claude Code and Codex have none on Windows: `docs/sandbox.md`.
+- **What works on the other system stays as it is.** A branch for the system you are not on is not changed, removed or tidied
+  on a guess. A test is skipped on one system only when what it tests is not there, and it says so.
+- **Say what was not tried.** The pull request names the system the tests ran on, and what of the change could differ on the
+  other.
+
 ## Try a change
 | To try a change | Here |
 |---|---|
