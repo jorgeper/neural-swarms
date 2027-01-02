@@ -189,16 +189,22 @@ def send(args, call):
         ASKED[to] = time.time()
     note = ""
     them = status.get(to, {})
-    if them.get("state") == "busy":
+    gone = them.get("state") in ("done", "failed")
+    if them.get("out_of_budget") and not gone:
+        gone = True
+        note += f" {to} is out of budget: it cannot be woken and won't read it."
+    elif them.get("state") == "busy":
         note += f" {to} is busy right now; it will read this when its current turn ends. Don't send it again."
     elif them.get("state") == "dormant":
         note += f" {to} hasn't started yet; this message starts it." if call.get("wake", True) is not False else (
             f" {to} hasn't started yet, and a note doesn't start it.")
-    elif them.get("state") in ("done", "failed"):
+    elif gone:
         note += f" {to} has {them['state']} and won't read it."
-    if them.get("queued"):
+    if them.get("queued") and not gone:
         note += f" ({them['queued']} earlier message(s) are already waiting for {to}.)"
-    if envelope["expect_reply"]:
+    if envelope["expect_reply"] and gone:
+        note += " No answer will come: don't wait for one."
+    elif envelope["expect_reply"]:
         note += " You'll hear back when they answer: end your turn to wait."
     return f"Sent to {to}.{note}", False
 
