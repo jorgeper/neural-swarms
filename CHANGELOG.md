@@ -4,6 +4,8 @@ What changed in this version of neural-swarms, newest first.
 
 ## Unreleased
 
+- The list of runs no longer fails while a new run is starting: that run shows as waiting, and the others are listed as always.
+
 ## 0.2.0 - 2026-12-31
 
 - An agent can run on GitHub Copilot (Windows): `command: [copilot, --acp]`, with a model and an effort, on the Copilot login you have. Its commands run in Copilot's own sandbox, locked; its tokens count towards its budget. `neural-swarm github login` gives such agents a GitHub login through a GitHub App of yours. See [docs/sandbox.md](docs/sandbox.md#github-copilot).

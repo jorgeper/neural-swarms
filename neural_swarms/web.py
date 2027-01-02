@@ -38,14 +38,37 @@ MAX_STEER = 32 * 1024
 
 
 def read_db(run_id):
+    """The run's log, or None while the run is still starting: the file is there a moment before its table is."""
     path = RUNS / run_id / "events.db"
-    return sqlite3.connect(f"file:{path}?mode=ro", uri=True) if path.exists() else None
+    if not path.exists():
+        return None
+    db, ready = sqlite3.connect(f"file:{path}?mode=ro", uri=True), None
+    try:
+        ready = db.execute("select 1 from sqlite_master where type = 'table' and name = 'events'").fetchone()
+    finally:
+        if not ready:
+            db.close()
+    return db if ready else None
+
+
+def read_swarm(run_id):
+    """The run's swarm.json, or nothing while the launch has not written all of it yet."""
+    run = RUNS / run_id
+    started = (run / "events.db").exists()  # asked first: the launch may get there while we read
+    try:
+        return json.loads((run / "swarm.json").read_text())
+    except FileNotFoundError:
+        return {}
+    except ValueError:
+        if started:
+            raise
+        return {}
 
 
 def run_info(run_id):
     """What the runs list shows: state, agents, when it started."""
     run = RUNS / run_id
-    swarm = json.loads((run / "swarm.json").read_text()) if (run / "swarm.json").exists() else {}
+    swarm = read_swarm(run_id)
     info = {"id": run_id, "name": swarm.get("name"), "goal": swarm.get("goal"),
             "agents": len(swarm.get("agents", [])), "started": run.stat().st_mtime, "state": "waiting"}
     db = read_db(run_id)
