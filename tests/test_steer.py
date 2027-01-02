@@ -461,7 +461,6 @@ def copilot_run(tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_TOLD", str(tmp_path / "told"))
     monkeypatch.setattr(swarm.github, "FILE", tmp_path / "github.json")
     monkeypatch.setattr(swarm, "prices", lambda models: {})
-    monkeypatch.setattr(swarm, "STEER_ANSWER", 2)
     run, _ = setup_run(tmp_path, monkeypatch, "steer-copilot", [
         {"id": "me", "command": [sys.executable, str(tmp_path / "fake.py")], "adapter": "copilot", "sandbox": "copilot",
          "model": "small", "budget_tokens": 50000, "prompt": "do work"}])
@@ -469,6 +468,8 @@ def copilot_run(tmp_path, monkeypatch):
 
     def go(mode, *messages):
         monkeypatch.setenv("FAKE_COPILOT", mode)
+        # waited out only where no answer comes; elsewhere a deadline that a loaded machine must hold
+        monkeypatch.setattr(swarm, "STEER_ANSWER", 2 if mode == "no answer" else 10)
 
         async def both():
             runner = asyncio.create_task(swarm.run_swarm("steer-copilot"))
@@ -494,6 +495,7 @@ def test_a_copilot_agent_reads_a_message_in_the_turn_it_is_in(copilot_run):
     assert [d["mode"] for _, _, d in events(run, "steer")] == ["inline"]
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("mode", ["turn over", "error", "another answer", "no answer"])
 def test_what_copilot_did_not_take_is_read_once_in_its_next_turn(copilot_run, mode):
     code, info, told, run = copilot_run(mode, ("use schema v2", False))

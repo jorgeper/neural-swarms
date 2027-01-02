@@ -234,8 +234,11 @@ class Panel:
                             line[px + 1] += sign * (edge - px)
         pixels = self.pixels
         for y, line in cover.items():
-            total, at = 0.0, y * self.w * 3
-            for x in range(self.w):
+            changes = [x for x, change in enumerate(line) if change]
+            if not changes:
+                continue
+            total, at = 0.0, (y * self.w + changes[0]) * 3
+            for x in range(changes[0], min(self.w, changes[-1] + 1)):  # nothing is covered before or after
                 total += line[x]
                 k = total / fine * opacity
                 if k > .995:

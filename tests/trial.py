@@ -23,6 +23,8 @@ import sys
 import tempfile
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from functools import cache
 from pathlib import Path
 
 import psutil
@@ -65,13 +67,15 @@ def start(home):
     wait_for("the supervisor", lambda: (home / "supervisor.alive").exists() or engine.poll() is not None)
     if engine.poll() is not None:
         raise SystemExit("FAILED: the supervisor did not start\n" + (home / "supervisor.log").read_text(errors="replace"))
-    runs = []
-    for name, parts in SAMPLES.items():
+
+    def launch(name):
         ran = subprocess.run([*ENGINE, "launch", "-"], cwd=ROOT, env={**env, "NEURAL_SWARMS_COMMANDS": Path(sys.executable).name},
-                             input=sample(name, parts), capture_output=True, encoding="utf-8", timeout=60)
+                             input=sample(name, SAMPLES[name]), capture_output=True, encoding="utf-8", timeout=60)
         if ran.returncode:
             raise SystemExit(f"FAILED: {name} was not launched\n{ran.stderr}")
-        runs.append(ran.stdout.strip())
+        return ran.stdout.strip()
+    with ThreadPoolExecutor() as pool:
+        runs = list(pool.map(launch, SAMPLES))
 
     def shown():  # also proves that the page is this copy's, and not another program's on the same port
         try:
@@ -154,8 +158,13 @@ def processes(home):
                 found |= {process, *process.children(recursive=True)}
         except (psutil.Error, OSError):
             pass  # another user's, the system's, or gone
+    return found - ourselves() if found else found
+
+
+@cache  # slow on Windows, where each step up reads the table of all processes
+def ourselves():
     me = psutil.Process()
-    return found - {me, *me.parents()}
+    return {me, *me.parents()}
 
 
 def at(path, home, process):

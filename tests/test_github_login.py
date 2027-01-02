@@ -13,7 +13,8 @@ import pytest
 
 from neural_swarms import copilot, github
 
-pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+pytestmark = [pytest.mark.skipif(sys.platform != "win32", reason="Windows only"),
+              pytest.mark.xdist_group("credentials")]  # Credential Manager can lose what two write at the same moment
 
 
 class Fake:
@@ -66,7 +67,7 @@ class Fake:
                 pass
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
         self.url = f"http://127.0.0.1:{self.server.server_port}"
 
 
