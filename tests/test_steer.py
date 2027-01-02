@@ -402,6 +402,34 @@ while (m := lines.get()) is not None:
         tell("prompt", m)
         record("user.message", content=m["params"]["prompt"][0]["text"], delivery="idle")
         end = lambda why="end_turn": send(id=rid, result={"stopReason": why})
+        if mode.startswith("until cancelled"):  # every turn, but the one that is asked to ANSWER
+            text = m["params"]["prompt"][0]["text"]
+            if "ANSWER" in text:
+                say("THE ANSWER")
+                end()
+                continue
+            if "HANG" not in text:
+                say("before the interruption")
+            steer, m = None, lines.get()
+            if m["method"] == "_session/steering":
+                tell("steer", m)
+                if "own turn" in mode:
+                    send(id=m["id"], result={"outcome": "promptRequired", "reason": "noRunningTurn"})
+                    end()
+                    continue
+                steer = m
+                if "late" not in mode:
+                    send(id=steer["id"], result={"outcome": "injected"})
+                    say("still before it")
+                m = lines.get()
+            assert m["method"] == "session/cancel", m
+            if steer:
+                if "late" in mode:
+                    send(id=steer["id"], result={"outcome": "injected"})
+                record("user.message", content=steer["params"]["prompt"][0]["text"], delivery="steering")
+            say("Info: Operation cancelled by user")
+            end("cancelled")
+            continue
         if turn > 1:
             if unanswered:
                 send(id=unanswered, result={"outcome": "injected"})
@@ -467,7 +495,7 @@ def copilot_run(tmp_path, monkeypatch):
          "model": "small", "budget_tokens": 50000, "prompt": "do work"}])
     copilot.write_settings(sandbox.home(run, "me"), [run / "agents" / "me"])
 
-    def go(mode, *messages):
+    def go(mode, *messages, then=None):
         monkeypatch.setenv("FAKE_COPILOT", mode)
 
         async def both():
@@ -478,7 +506,7 @@ def copilot_run(tmp_path, monkeypatch):
                 await asyncio.sleep(0.05)
             for text, interrupt in messages:
                 sent = swarm.send("steer-copilot", "me", text, interrupt=interrupt)
-            code, info = await asyncio.to_thread(swarm.wait_steer, "steer-copilot", sent, True, 15)
+            code, info = await (then(sent) if then else asyncio.to_thread(swarm.wait_steer, "steer-copilot", sent, True, 15))
             await asyncio.wait_for(runner, 15)
             return code, info
         code, info = asyncio.run(both())
@@ -531,6 +559,74 @@ def test_a_copilot_that_dies_before_it_answers_ends_the_run(copilot_run):
     code, info, told, run = copilot_run("crash", ("use schema v2", False))
     assert (code, info["state"]) == (1, "agent_error")
     assert [d["mode"] for _, _, d in events(run, "steer")] == ["inbox"]
+
+
+@pytest.mark.parametrize("how", ["own turn", "same turn", "same turn, answered late"])
+def test_an_interrupted_turn_is_not_the_reply(copilot_run, tmp_path, how):
+    async def then(sent):
+        async def until(seen):
+            deadline = time.time() + 15
+            while not seen():
+                assert time.time() < deadline
+                await asyncio.sleep(0.05)
+        prompts = 2 if how == "own turn" else 1
+        await until(lambda: len((tmp_path / "told").read_text().splitlines()) == prompts + 1)
+        swarm.send("steer-copilot", "me", "HANG", interrupt=True)
+        await until(lambda: len(events(swarm.RUNS / "steer-copilot", "turn_start")) == prompts + 1)
+        code, info = swarm.wait_steer("steer-copilot", sent, True, 0)
+        assert (code, info["state"], info["reply"]) == (124, "waiting", "")
+        swarm.send("steer-copilot", "me", "ANSWER", interrupt=True)
+        return await asyncio.to_thread(swarm.wait_steer, "steer-copilot", sent, True, 15)
+    code, info, _, run = copilot_run(f"until cancelled, {how}", ("use schema v2", False), then=then)
+    assert (code, info["state"], info["reply"]) == (0, "replied", "THE ANSWER")
+    assert [d["stop"] for _, _, d in events(run, "turn_end")][-3:] == (
+        ["interrupted", "interrupted", "end_turn"])
+
+
+@pytest.fixture
+def asked(tmp_path, monkeypatch):
+    """The log of a run whose agent is in the turn that the message "first" began."""
+    setup_run(tmp_path, monkeypatch, "steer-cut", [{"id": "me", "command": ["none"], "model": "m", "prompt": "hi"}])
+    db = swarm.open_db("steer-cut")
+    swarm.log(db, "me", "steer", msg=1, client_id="first", sender="user", text="a question", mode="inbox")
+    swarm.log(db, "me", "turn_start", turn=2, messages=[1], notices=[])
+    swarm.log(db, "me", "text", text="before the interruption")
+    yield db
+    db.close()
+
+
+def interruption(db):
+    swarm.log(db, "me", "steer", msg=2, client_id="second", sender="user", text="stop", mode="interrupt")
+    swarm.log(db, "me", "text", text="Info: Operation cancelled by user")
+
+
+@pytest.mark.parametrize("ended", [True, False])
+@pytest.mark.parametrize("last", ["agent_done", "agent_error", "run_done"])
+def test_no_answer_after_an_interruption_is_no_reply(asked, last, ended):
+    interruption(asked)
+    if ended:
+        swarm.log(asked, "me", "turn_end", turn=2, stop="interrupted", tokens=1, cost=0)
+    swarm.log(asked, None if last == "run_done" else "me", last)
+    code, info = swarm.wait_steer("steer-cut", "first", True, 5)
+    assert (code, info["state"], info["reply"]) == (1, last, "")
+
+
+def test_an_interruption_does_not_begin_the_time_again(asked, monkeypatch):
+    class Clock:
+        now, interrupted = 0, False
+
+        def time(self):
+            return self.now
+
+        def sleep(self, seconds):
+            self.now += seconds
+            if self.now > 8 and not self.interrupted:
+                self.interrupted = True
+                interruption(asked)
+    clock = Clock()
+    monkeypatch.setattr(swarm, "time", clock)
+    code, info = swarm.wait_steer("steer-cut", "first", True, 10)
+    assert (code, info["state"], info["reply"]) == (124, "waiting", "") and clock.interrupted and clock.now < 11
 
 
 # ---------------------------------------------------------------- the order of the inbox

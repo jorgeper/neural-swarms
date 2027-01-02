@@ -2615,7 +2615,7 @@ def wait_steer(run_id, client_id, wait_reply=False, timeout=120, after_id=0):
     db_path = run / "events.db"
     deadline = time.time() + (timeout if wait_reply else min(timeout, 3))
     steer_id = target = mode = msg_id = started_id = None
-    last, lines = after_id, []
+    last, lines, cut = after_id, [], False
     db = None
     try:
         while True:
@@ -2643,8 +2643,11 @@ def wait_steer(run_id, client_id, wait_reply=False, timeout=120, after_id=0):
                     continue
                 if kind == "steer" and data.get("client_id") == client_id:  # an interrupt dropped it: see steered
                     mode, started_id, lines = data.get("mode"), None, []
+                elif started_id and who == target and (
+                        data.get("mode") == "interrupt" or data.get("stop") == "interrupted"):
+                    started_id, lines, cut = None, [], True  # no reply: that comes in a later turn, which does not name it
                 elif started_id is None:
-                    if kind == "turn_start" and who == target and msg_id in (data.get("messages") or []):
+                    if kind == "turn_start" and who == target and (cut or msg_id in (data.get("messages") or [])):
                         started_id = ev_id
                     elif (kind in ("agent_done", "agent_error") and who == target) or (
                             kind == "run_done" and not is_resuming(run) and not events_after(db, ev_id)):
