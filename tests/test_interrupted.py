@@ -361,7 +361,7 @@ def test_a_resume_that_waits_or_starts_slowly_is_not_taken_for_left_behind(engin
 def test_a_request_that_comes_after_its_resume_was_closed_still_counts(engine, monkeypatch):
     run_id = engine.launch()
     engine.run(run_id)
-    engine.resume(run_id, ("ann", "sorry, I am late"), start=False, add_budget=500)
+    (client,), before = swarm.resume(run_id, [("ann", "sorry, I am late")], add_budget=500)
     request, running = engine.requests / f"{run_id}.json", {}
     request.rename(engine.requests / "away")
     age(engine.runs / run_id / ".resuming", 60)
@@ -369,13 +369,22 @@ def test_a_request_that_comes_after_its_resume_was_closed_still_counts(engine, m
     assert swarm.status(run_id) == "finished"
 
     (engine.requests / "away").rename(request)
+
+    def waits():
+        assert swarm.wait(run_id, 0)[0] == 124 and swarm.wait_steer(run_id, client, True, 0, before)[0] == 124
+        assert swarm.status(run_id) == "resuming" and web.run_info(run_id)["state"] == "resuming"
+    waits()
+    with pytest.raises(ValueError, match="already resuming"):
+        swarm.resume(run_id, [("ann", "again")])
     fresh = engine.waiting()
     with monkeypatch.context() as patch:
         patch.setattr(swarm.subprocess, "Popen", lambda *a, **k: fresh)
         engine.supervise(running)
+    waits()
     engine.run(run_id)
-    assert engine.events(run_id, "run_resumed")[-1][2]["add_budget"] == 500
-    assert "sorry, I am late" in [d["text"] for _, _, d in engine.events(run_id, "steer")]
+    assert swarm.wait(run_id, 0)[0] == 0 and swarm.wait_steer(run_id, client, True, 0, before)[0] == 0
+    assert [d["add_budget"] for _, _, d in engine.events(run_id, "run_resumed")] == [500]
+    assert [d["text"] for _, _, d in engine.events(run_id, "steer")] == ["sorry, I am late"]
 
 
 @pytest.mark.parametrize("spent", [True, False])

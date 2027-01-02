@@ -155,7 +155,7 @@ def record(run_id, code):
         out.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} the run is over: {why}\n")
     asked.unlink(missing_ok=True)
     if resume_died:
-        (run / ".resuming").unlink(missing_ok=True)
+        (run / ".resuming").replace(run / ".resuming.closed")  # kept: should its request still come, it counts
     (run / "harness.pid").unlink(missing_ok=True)
     return why
 
