@@ -4,6 +4,7 @@ What changed in this version of neural-swarms, newest first.
 
 ## Unreleased
 
+- On Windows the page of a run shows the files its agents wrote, and counts them, and the feed shows arrows and dots where it showed garbled characters.
 - The list of runs no longer fails while a new run is starting: that run shows as waiting, and the others are listed as always.
 
 ## 0.2.0 - 2026-12-31

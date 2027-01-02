@@ -75,3 +75,28 @@ def test_a_run_past_its_start_still_reports_what_is_broken(runs):
     add_log("bad-swarm", "run_start")
     with pytest.raises(ValueError):
         web.run_info("bad-swarm")
+
+
+def test_the_paths_of_files_have_slashes_and_open(runs, address):
+    add_run(runs, "r1")
+    (runs / "r1" / "agents" / "writer").mkdir(parents=True)
+    (runs / "r1" / "agents" / "writer" / "draft.md").write_text("At four the lamp went out.")
+    with urllib.request.urlopen(f"{address}/api/runs/r1/files", timeout=5) as answer:
+        assert [file["path"] for file in json.load(answer)] == ["agents/writer/draft.md", "swarm.json"]
+    with urllib.request.urlopen(f"{address}/api/runs/r1/file?path=agents/writer/draft.md", timeout=5) as answer:
+        assert answer.read() == b"At four the lamp went out."
+
+
+def test_the_screen_of_the_feed_keeps_its_arrows(runs, address):
+    add_run(runs, "r1")
+    with urllib.request.urlopen(f"{address}/api/runs/r1/renderer", timeout=5) as answer:
+        page = answer.read().decode("utf-8")
+    assert "\u2192" in page and "\u00b7" in page and "\u00e2\u2020" not in page
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", None])
+def test_a_page_of_the_swarms_own_opens_in_either_encoding(runs, encoding):
+    """None: this machine's, in which launch writes the page."""
+    add_run(runs, "r1")
+    (runs / "r1" / "renderer.html").write_text("<html><p>caf\u00e9</p></html>", encoding=encoding)
+    assert "caf\u00e9" in web.renderer("r1")
