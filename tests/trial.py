@@ -57,8 +57,9 @@ def start(home):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    env = {**os.environ, "NEURAL_SWARMS_HOME": str(home), CARRIED: str(home)}
-    with open(home / "supervisor.log", "a") as out:  # cwd: python -m takes the code from there, whatever is installed
+    env = {**os.environ, "NEURAL_SWARMS_HOME": str(home), CARRIED: str(home),
+           "PYTHONPATH": str(ROOT)}  # this folder's code, in the runs too, whatever is installed
+    with open(home / "supervisor.log", "a") as out:
         engine = subprocess.Popen([*ENGINE, "up", "--port", str(port)], cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
                                   stdout=out, stderr=out, **DETACHED)
     url = f"http://127.0.0.1:{port}"

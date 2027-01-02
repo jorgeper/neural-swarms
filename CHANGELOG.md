@@ -4,6 +4,8 @@ What changed in this version of neural-swarms, newest first.
 
 ## Unreleased
 
+- The installed `neural-swarm` runs the installed code in all its processes, whatever folder you call it from. Called in a clone of this repo, it started the supervisor and the runs with the code of the clone. `uv run neural-swarm` in a clone still runs the clone's code.
+
 ## 0.3.0 - 2027-01-01
 
 - A message you send with `neural-swarm send` reaches a GitHub Copilot agent while it works, as it does a Claude Code agent. Until now it waited for the end of the turn. A Copilot that can't do this, or whose turn is just over, reads it in its next turn.
