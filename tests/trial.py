@@ -106,12 +106,11 @@ def down(home):
     why = refused(home)
     if why:
         sys.exit(f"refused, nothing was touched: {why}")
+    there = home.exists()
     end_processes(home)  # also when the folder is gone: somebody may have deleted it while the copy was up
-    if not home.exists():
-        print(f"already gone: {home}")
-        return
-    delete(home)
-    print(f"ended and deleted: {home}")
+    if there:
+        delete(home)
+    print(f"{'ended and deleted' if there else 'already gone'}: {home}")
 
 
 def refused(home):
@@ -119,14 +118,16 @@ def refused(home):
     real = Path(REAL).expanduser().resolve()
     if home == real or home in real.parents or (home.exists() and real.exists() and home.samefile(real)):
         return f"{home} is the real home, or holds it"
-    if not home.exists() or (home.name.startswith(PREFIX) and home.is_dir() and not any(home.iterdir())):
-        return None  # gone, or all but gone: an earlier `down` could not delete the folder itself
+    if home.exists() and not is_copy(home):
+        return f"{home} was not made by `trial.py up`"
+    return None
+
+
+def is_copy(home):
     try:
-        if Path(json.loads((home / MARKER).read_text())["home"]) == home:
-            return None
+        return Path(json.loads((home / MARKER).read_text())["home"]) == home
     except (OSError, ValueError, KeyError, TypeError):
-        pass
-    return f"{home} was not made by `trial.py up`"
+        return False
 
 
 def end_processes(home):
@@ -148,7 +149,8 @@ def processes(home):
     for process in psutil.process_iter():
         try:
             env = process.environ()
-            if at(env.get(CARRIED), home) or (at(env.get("NEURAL_SWARMS_HOME"), home) and is_engine(process.cmdline())):
+            if at(env.get(CARRIED), home, process) or (
+                    is_engine(process.cmdline()) and at(env.get("NEURAL_SWARMS_HOME"), home, process)):
                 found |= {process, *process.children(recursive=True)}
         except (psutil.Error, OSError):
             pass  # another user's, the system's, or gone
@@ -156,24 +158,45 @@ def processes(home):
     return found - {me, *me.parents()}
 
 
-def at(path, home):
-    return bool(path) and Path(path).resolve() == home
+def at(path, home, process):
+    """Is this path, from the process's environment, the home? A relative one starts from the process's folder, not ours."""
+    if not path:
+        return False
+    return (Path(path) if Path(path).is_absolute() else Path(process.cwd(), path)).resolve() == home
 
 
 def is_engine(words):
-    """A supervisor or a run that was started by hand, in a terminal that has the copy's home set."""
-    return any((word == "neural_swarms.swarm" or Path(word).stem == "neural-swarm") and then in ("up", "run")
-               for word, then in zip(words, words[1:]))
+    """A supervisor or a run that was started by hand, in a terminal that has the copy's home set:
+    `neural-swarm up`, `python [options] .../neural-swarm up` or `python [options] -m neural_swarms.swarm up`."""
+    if words and Path(words[0]).stem.lower().startswith("python"):
+        words = words[1:]
+        while words and words[0].startswith("-") and words[0] not in ("-m", "-c"):
+            words = words[2 if words[0] in ("-X", "-W") else 1:]
+        if words[:2] == ["-m", "neural_swarms.swarm"]:
+            return words[2:3] in (["up"], ["run"])
+    return bool(words) and Path(words[0]).stem == "neural-swarm" and words[1:2] in (["up"], ["run"])
 
 
 def delete(home):
-    """The marker goes last: what is left after a delete that failed can still be cleaned up."""
+    """Only with the marker in it, at every attempt. The marker goes last, and comes back when the folder itself
+    cannot be deleted: what is left after a delete that failed can still be cleaned up."""
     long = Path(f"\\\\?\\{home}") if sys.platform == "win32" else home  # paths over 260 characters, too
     for attempt in range(20):
+        if not home.exists():
+            return
+        if not is_copy(home):
+            sys.exit(f"FAILED: its processes are ended, but {home} is not the copy any more. It was left as it is.")
         try:
-            for item in sorted(long.iterdir(), key=lambda item: item.name == MARKER):
-                shutil.rmtree(item, onexc=writable) if item.is_dir() and not item.is_junction() and not item.is_symlink() else item.unlink()
-            long.rmdir()
+            for item in long.iterdir():
+                if item.name != MARKER:
+                    shutil.rmtree(item, onexc=writable) if item.is_dir() and not item.is_junction() and not item.is_symlink() else item.unlink()
+            marker = (long / MARKER).read_text()
+            (long / MARKER).unlink()
+            try:
+                long.rmdir()
+            except OSError:
+                (long / MARKER).write_text(marker)
+                raise
             return
         except OSError as problem:  # Windows lets go of a file a moment after its process ended
             left = problem
