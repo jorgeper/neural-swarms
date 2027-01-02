@@ -132,6 +132,14 @@ def run_finished(db):
     return bool(row and row[0] == "run_done")
 
 
+def is_resuming(run):
+    """Was a resume asked for that has not begun? Also one whose request came after it was closed (see ending.record): the
+    supervisor puts its .resuming back when it claims the request, so .resuming is looked at last."""
+    late = (run / ".resuming.closed").exists() and any(
+        (REQUESTS / f"{run.name}.{state}").exists() for state in ("json", "claimed"))
+    return late or (run / ".resuming").exists()
+
+
 # ---------------------------------------------------------------- launch
 
 def launch(path, caps=None, text=None, project=None):
@@ -488,6 +496,8 @@ def supervise(url, running):
                 print(f"■ finished {run_id}: {ending.record(run_id, process.poll())}", flush=True)
                 forget_login(run_id)  # a run that was stopped or crashed had no chance to
                 del running[run_id]
+        for run_id in ending.left_behind(running):
+            print(f"■ finished {run_id}: {ending.record(run_id, None)}", flush=True)
         for request in sorted(REQUESTS.glob("*.json")):
             if request.stem in running:
                 continue  # resumed while its last process is still leaving: that one's end comes first
@@ -497,6 +507,9 @@ def supervise(url, running):
                 run_id = json.loads(claimed.read_text())["id"]
             except (FileNotFoundError, ValueError, KeyError):
                 continue
+            marker, closed = RUNS / run_id / ".resuming", RUNS / run_id / ".resuming.closed"
+            if closed.exists() and not marker.exists():  # it came so late that the resume was taken for left behind
+                closed.rename(marker)
             out = open(RUNS / run_id / "harness.log", "a")  # noqa: SIM115 - the harness keeps it
             process = running[run_id] = subprocess.Popen(
                 [sys.executable, "-m", "neural_swarms.swarm", "run", run_id],
@@ -1757,7 +1770,8 @@ class PostOffice:
 
     def publish(self):
         """Write who is busy, for mailbox.py to tell senders. Renamed into place: never half-written."""
-        status = {a.id: {"state": a.state, "queued": len(a.inbox), "may_send": self.grants[a.id]["send"],
+        status = {a.id: {"state": a.state, "queued": len(a.inbox), "out_of_budget": a.exhausted,
+                         "may_send": self.grants[a.id]["send"],
                          "may_reply": sorted(set(a.may_reply.values())),
                          "waiting_on": sorted({to for asker, to in self.requests.values() if asker == a.id}),
                          "spawn": a.templates and {"templates": a.templates, "depth": a.depth,
@@ -2148,7 +2162,7 @@ def watch(run_id, agent=None):
             tag = f"\033[1;{color.get(who, 37)}m[{who or 'harness'}]\033[0m"
             for part in line.split("\n"):
                 print(f"{tag} {part}", flush=True)
-            if type_ == "run_done" and not events_after(db, last) and not (RUNS / run_id / ".resuming").exists():
+            if type_ == "run_done" and not is_resuming(RUNS / run_id) and not events_after(db, last):
                 return
         time.sleep(0.3)
 
@@ -2229,7 +2243,7 @@ def describe(type_, data):
 
 def status(run_id):
     run = RUNS / run_id
-    if (run / ".resuming").exists():
+    if is_resuming(run):
         return "resuming"
     path = run / "events.db"
     if not path.exists():
@@ -2259,6 +2273,7 @@ def summary(run_id):
     path = run / "events.db"
     if not path.exists():
         return out
+    resuming = is_resuming(run)  # before the events: a resume that begins meanwhile is not taken for the old end
     db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     agents, last_words, errors = {}, {}, []
     out["state"] = "running"
@@ -2296,7 +2311,7 @@ def summary(run_id):
                         agent["state"] = "stopped"
     finally:
         db.close()
-    if (run / ".resuming").exists():
+    if resuming:
         out["state"] = "waiting"
         for old in ("outcome", "why"):
             out.pop(old, None)
@@ -2459,7 +2474,7 @@ def send(run_id, agent, text, sender="user", interrupt=False):
     if not str(text or "").strip():
         raise ValueError("message is empty")
     run = RUNS / run_id
-    resuming = (run / ".resuming").exists()
+    resuming = is_resuming(run)
     db_path = run / "events.db"
     if db_path.exists() and not resuming:
         db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
@@ -2493,7 +2508,7 @@ def resume(run_id, messages, sender="user", add_budget=0, start_supervisor=True)
     run = RUNS / run_id
     if not (run / "swarm.json").exists():
         raise ValueError(f"{run_id} has no swarm.json")
-    if (run / ".resuming").exists():
+    if is_resuming(run):
         raise ValueError(f"{run_id} is already resuming")
     db_path = run / "events.db"
     if not db_path.exists():
@@ -2558,7 +2573,7 @@ def wait_steer(run_id, client_id, wait_reply=False, timeout=120, after_id=0):
                     elif kind == "steer_rejected" and data.get("client_id") == client_id:
                         return 1, {"id": run_id, "client_id": client_id, "agent": data.get("to"),
                                    "state": "rejected", "reason": data.get("reason")}
-                    elif kind == "run_done" and not events_after(db, ev_id) and not (run / ".resuming").exists():
+                    elif kind == "run_done" and not is_resuming(run) and not events_after(db, ev_id):
                         return 1, {"id": run_id, "client_id": client_id, "state": "finished",
                                    "reason": "run finished before message was delivered"}
                     continue
@@ -2566,7 +2581,7 @@ def wait_steer(run_id, client_id, wait_reply=False, timeout=120, after_id=0):
                     if kind == "turn_start" and who == target and msg_id in (data.get("messages") or []):
                         started_id = ev_id
                     elif (kind in ("agent_done", "agent_error") and who == target) or (
-                            kind == "run_done" and not events_after(db, ev_id) and not (run / ".resuming").exists()):
+                            kind == "run_done" and not is_resuming(run) and not events_after(db, ev_id)):
                         return 1, {"id": run_id, "client_id": client_id, "agent": target, "msg": msg_id,
                                    "mode": mode, "state": kind, "reply": ""}
                 else:

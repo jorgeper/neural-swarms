@@ -27,7 +27,7 @@ from . import swarm as swarm_mod
 from .home import RUNS
 
 PAGE = Path(__file__).resolve().parent / "web" / "index.html"
-PRIVATE = ("homes", "settings", ".operator", ".resuming")  # internal folders/markers
+PRIVATE = ("homes", "settings", ".operator", ".resuming", ".resuming.closed")  # internal folders/markers
 ASSETS = {"app.js": "text/javascript; charset=utf-8", "style.css": "text/css; charset=utf-8"}
 # A renderer is written by an agent and shows what agents said, so it gets no trust: an origin of
 # its own (it can't read this server's pages) and no network. It only hears what the Feed posts to it.
@@ -74,7 +74,7 @@ def run_info(run_id):
     db = read_db(run_id)
     if db:
         try:
-            if (run / ".resuming").exists():
+            if swarm_mod.is_resuming(run):
                 info["state"] = "resuming"
             elif swarm_mod.run_finished(db):
                 info["state"] = "finished"
