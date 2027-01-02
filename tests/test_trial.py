@@ -182,6 +182,14 @@ def runs_of(address):
         return {run["id"] for run in json.load(page)}
 
 
+def words_of(process):
+    """Its command line. One that ended since it was listed has none."""
+    try:
+        return process.cmdline()
+    except psutil.Error:
+        return []
+
+
 @pytest.mark.slow
 def test_two_copies_are_up_at_once_and_each_is_cleaned_up_also_after_a_crash(two_copies):
     copies = []
@@ -199,13 +207,13 @@ def test_two_copies_are_up_at_once_and_each_is_cleaned_up_also_after_a_crash(two
     terminal = subprocess.Popen([sys.executable, "-c", "input()", "neural-swarm", "up"], stdin=subprocess.PIPE,
                                 env={**os.environ, "NEURAL_SWARMS_HOME": str(crashed)})
     try:
-        supervisor = [process for process in trial.processes(crashed) if "up" in process.cmdline()]
+        supervisor = [process for process in trial.processes(crashed) if "up" in words_of(process)]
         assert supervisor
         for process in supervisor:  # on Windows there are two: the venv's python starts the real one
             process.kill()
         psutil.wait_procs(supervisor, timeout=10)
         going = trial.processes(crashed)
-        assert any("sample_agent.py" in " ".join(process.cmdline()) for process in going)  # its run goes on without it
+        assert any("sample_agent.py" in " ".join(words_of(process)) for process in going)  # its run goes on without it
         code, said = call("down", crashed)
         assert code == 0 and "ended and deleted" in said, said
         assert not crashed.exists() and not any(process.is_running() for process in going)
