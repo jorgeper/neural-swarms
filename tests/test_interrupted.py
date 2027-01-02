@@ -1,5 +1,6 @@
 """A run that was cut off, or whose resume was: what it had used, how it ended and its sandbox stay right."""
 
+import argparse
 import asyncio
 import json
 import os
@@ -11,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from neural_swarms import ending, github, sandbox, swarm, web
+from neural_swarms import ending, github, mailbox, sandbox, swarm, web
 
 WINDOWS = sys.platform == "win32"
 
@@ -295,6 +296,113 @@ def test_a_resume_left_behind_without_a_process_is_closed_too(engine):
     (engine.requests / f"{run_id}.json").unlink()
     assert ending.at_start() == {} and not marker.exists()
     assert swarm.summary(run_id)["outcome"] == "died"
+
+
+def age(marker, seconds):
+    then = time.time() - seconds
+    os.utime(marker, (then, then))
+
+
+def test_a_resume_left_behind_is_closed_by_the_supervisor_that_runs(engine):
+    run_id = engine.launch()
+    engine.run(run_id)
+    engine.resume(run_id, ("ann", "first try"), start=False)
+    (engine.requests / f"{run_id}.json").unlink()  # whoever asked was gone before this was written
+    marker = engine.runs / run_id / ".resuming"
+    running = ending.at_start()
+    assert running == {}
+    age(marker, 5)
+    engine.supervise(running, rounds=2)
+    assert marker.exists() and swarm.status(run_id) == "resuming"
+
+    age(marker, 11)
+    engine.supervise(running)
+    assert not marker.exists()
+    assert swarm.status(run_id) == "finished" and web.run_info(run_id)["state"] == "finished"
+    info = swarm.summary(run_id)
+    assert info["outcome"] == "died" and "while it was resuming" in swarm.show(info)
+    ends = len(engine.events(run_id, "run_done"))
+    engine.supervise(running)
+    assert len(engine.events(run_id, "run_done")) == ends
+
+    engine.resume(run_id, ("ann", "second try"))
+    assert swarm.summary(run_id)["outcome"] == "quiescent"
+    assert "second try" in [d["text"] for _, _, d in engine.events(run_id, "steer")]
+
+
+def test_a_resume_that_waits_or_starts_slowly_is_not_taken_for_left_behind(engine, monkeypatch):
+    run_id = engine.launch()
+    engine.run(run_id)
+    leaving = engine.waiting()
+    (engine.runs / run_id / "harness.pid").write_text(str(leaving.number))
+    engine.resume(run_id, ("ann", "one more thing"), start=False)
+    marker, request = engine.runs / run_id / ".resuming", engine.requests / f"{run_id}.json"
+    age(marker, 60)
+    running = {run_id: leaving}
+    engine.supervise(running, rounds=2)
+    assert marker.exists() and request.exists()
+    request.rename(engine.requests / "away")
+    assert list(ending.left_behind({})) == []  # its process is there, also for a supervisor that does not follow it
+    (engine.requests / "away").rename(request)
+
+    os.kill(leaving.number, 9)
+    leaving.wait(10)
+    starting = engine.waiting()
+    with monkeypatch.context() as patch:
+        patch.setattr(swarm.subprocess, "Popen", lambda *a, **k: starting)
+        engine.supervise(running)
+    assert running == {run_id: starting} and not request.exists()
+    engine.supervise(running, rounds=2)
+    assert running == {run_id: starting} and marker.exists() and swarm.status(run_id) == "resuming"
+    engine.run(run_id)
+    assert "one more thing" in [d["text"] for _, _, d in engine.events(run_id, "steer")]
+
+
+def test_a_request_that_comes_after_its_resume_was_closed_still_counts(engine, monkeypatch):
+    run_id = engine.launch()
+    engine.run(run_id)
+    engine.resume(run_id, ("ann", "sorry, I am late"), start=False, add_budget=500)
+    request, running = engine.requests / f"{run_id}.json", {}
+    request.rename(engine.requests / "away")
+    age(engine.runs / run_id / ".resuming", 60)
+    engine.supervise(running)
+    assert swarm.status(run_id) == "finished"
+
+    (engine.requests / "away").rename(request)
+    fresh = engine.waiting()
+    with monkeypatch.context() as patch:
+        patch.setattr(swarm.subprocess, "Popen", lambda *a, **k: fresh)
+        engine.supervise(running)
+    engine.run(run_id)
+    assert engine.events(run_id, "run_resumed")[-1][2]["add_budget"] == 500
+    assert "sorry, I am late" in [d["text"] for _, _, d in engine.events(run_id, "steer")]
+
+
+@pytest.mark.parametrize("spent", [True, False])
+def test_a_sender_is_told_whether_its_message_starts_a_teammate(engine, spent):
+    run_id = engine.launch(budget=1000)
+    engine.run(run_id)
+    if spent:
+        engine.add(run_id, "ann", "usage", used=None, session={"prompt_tokens": 1000, "completion_tokens": 0, "cached_tokens": 0}, cost=0)
+    run = engine.runs / run_id
+    db = swarm.open_db(run_id)
+    office = swarm.PostOffice(run, json.loads((run / "swarm.json").read_text()), db, resuming=True)
+    office.publish()
+    bob, ann = office.agents["bob"], office.agents["ann"]
+    args = argparse.Namespace(me="bob", outbox=bob.outbox, team=["ann", "bob"], status=bob.status)
+    try:
+        for how in ({"wake": False}, {"expect_reply": False}, {"expect_reply": True}):
+            said, refused = mailbox.send(args, {"to": "ann", "text": "are you there?", **how})
+            assert not refused
+            assert ("ann is out of budget: it cannot be woken" in said) is spent
+            assert ("this message starts it" in said) is (not spent and "wake" not in how)
+            assert ("a note doesn't start it" in said) is (not spent and "wake" in how)
+            assert ("You'll hear back" in said) is (not spent and how.get("expect_reply", False))
+            office.collect(bob)
+            assert any(m["wake"] for m in ann.inbox) is (not spent and "wake" not in how)
+        assert [(m["kind"], m["text"]) for m in bob.inbox] == ([("failure", "ann is out of budget")] if spent else [])
+    finally:
+        db.close()
 
 
 def test_a_resume_is_not_lost_when_the_last_end_is_recorded_after_it(engine, monkeypatch):

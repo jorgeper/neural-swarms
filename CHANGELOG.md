@@ -4,6 +4,9 @@ What changed in this version of neural-swarms, newest first.
 
 ## Unreleased
 
+- A resume that was cut off before it could be handed to the supervisor is closed ten seconds later by the supervisor that is running. The run showed as resuming, and could not be resumed again, until the supervisor was restarted.
+- An agent that sends a message to a teammate without budget is told at once that the teammate cannot be woken. It was told that the message starts it.
+
 ## 0.2.0 - 2026-12-31
 
 - An agent can run on GitHub Copilot (Windows): `command: [copilot, --acp]`, with a model and an effort, on the Copilot login you have. Its commands run in Copilot's own sandbox, locked; its tokens count towards its budget. `neural-swarm github login` gives such agents a GitHub login through a GitHub App of yours. See [docs/sandbox.md](docs/sandbox.md#github-copilot).

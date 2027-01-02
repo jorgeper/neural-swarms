@@ -488,15 +488,21 @@ def supervise(url, running):
                 print(f"■ finished {run_id}: {ending.record(run_id, process.poll())}", flush=True)
                 forget_login(run_id)  # a run that was stopped or crashed had no chance to
                 del running[run_id]
+        for run_id in ending.left_behind(running):
+            print(f"■ finished {run_id}: {ending.record(run_id, None)}", flush=True)
         for request in sorted(REQUESTS.glob("*.json")):
             if request.stem in running:
                 continue  # resumed while its last process is still leaving: that one's end comes first
             claimed = request.with_suffix(".claimed")
             try:
                 request.rename(claimed)  # atomic: one supervisor, one start
-                run_id = json.loads(claimed.read_text())["id"]
+                asked = json.loads(claimed.read_text())
+                run_id = asked["id"]
             except (FileNotFoundError, ValueError, KeyError):
                 continue
+            marker = RUNS / run_id / ".resuming"
+            if "resume" in asked and not marker.exists():  # it came so late that the resume was taken for left behind
+                marker.write_text(json.dumps(asked["resume"]))
             out = open(RUNS / run_id / "harness.log", "a")  # noqa: SIM115 - the harness keeps it
             process = running[run_id] = subprocess.Popen(
                 [sys.executable, "-m", "neural_swarms.swarm", "run", run_id],
@@ -1725,7 +1731,8 @@ class PostOffice:
 
     def publish(self):
         """Write who is busy, for mailbox.py to tell senders. Renamed into place: never half-written."""
-        status = {a.id: {"state": a.state, "queued": len(a.inbox), "may_send": self.grants[a.id]["send"],
+        status = {a.id: {"state": a.state, "queued": len(a.inbox), "out_of_budget": a.exhausted,
+                         "may_send": self.grants[a.id]["send"],
                          "may_reply": sorted(set(a.may_reply.values())),
                          "waiting_on": sorted({to for asker, to in self.requests.values() if asker == a.id}),
                          "spawn": a.templates and {"templates": a.templates, "depth": a.depth,
@@ -2486,12 +2493,13 @@ def resume(run_id, messages, sender="user", add_budget=0, start_supervisor=True)
             raise ValueError(f"message for {agent} is empty")
     marker = run / ".resuming"
     temp_marker = run / f".resuming.{os.getpid()}.tmp"
-    temp_marker.write_text(json.dumps({"add_budget": int(add_budget or 0)}))
+    how = {"add_budget": int(add_budget or 0)}
+    temp_marker.write_text(json.dumps(how))
     temp_marker.rename(marker)
     client_ids = [drop_operator(run, agent, text, sender=sender) for agent, text in pairs]
     REQUESTS.mkdir(parents=True, exist_ok=True)
     req = REQUESTS / f".{run_id}.tmp"
-    req.write_text(json.dumps({"id": run_id}))
+    req.write_text(json.dumps({"id": run_id, "resume": how}))
     req.rename(REQUESTS / f"{run_id}.json")
     if start_supervisor:
         ensure_supervisor()

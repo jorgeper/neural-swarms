@@ -170,3 +170,16 @@ def at_start():
         elif (RUNS / run_id / "harness.pid").exists() or cut_short(run_id):
             record(run_id, None)
     return going
+
+
+def left_behind(going):
+    """The runs, besides those in `going`, whose .resuming was left behind: whoever asked for the resume was gone before
+    the request was written. A supervisor looks again and again: at its start the .resuming may be too new to tell."""
+    for run_id in sorted(file.parent.name for file in RUNS.glob("*/.resuming")):
+        if run_id in going or not cut_short(run_id):
+            continue
+        harness = find(run_id)
+        if harness:
+            harness.close()
+        else:
+            yield run_id
