@@ -172,6 +172,17 @@ def test_off_never_wraps(run, monkeypatch):
     assert "NEURAL_SWARMS_SANDBOX=off" in sandbox.warning()
 
 
+@pytest.fixture(scope="class")  # so it is set before what conftest.py does for each test
+def set_in_the_terminal():
+    with pytest.MonkeyPatch.context() as terminal:
+        terminal.setenv("NEURAL_SWARMS_SANDBOX", "off")
+        yield
+
+
+def test_the_setting_of_whoever_runs_the_tests_does_not_reach_them(set_in_the_terminal):
+    assert sandbox.mode() == "auto"
+
+
 def test_backend_per_platform(monkeypatch):
     monkeypatch.delenv("NEURAL_SWARMS_SANDBOX", raising=False)
     monkeypatch.setattr(sandbox, "bwrap_works", lambda: True)
