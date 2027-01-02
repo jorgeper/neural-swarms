@@ -402,6 +402,34 @@ while (m := lines.get()) is not None:
         tell("prompt", m)
         record("user.message", content=m["params"]["prompt"][0]["text"], delivery="idle")
         end = lambda why="end_turn": send(id=rid, result={"stopReason": why})
+        if mode.startswith("until cancelled"):  # every turn, but the one that is asked to ANSWER
+            text = m["params"]["prompt"][0]["text"]
+            if "ANSWER" in text:
+                say("THE ANSWER")
+                end()
+                continue
+            if "HANG" not in text:
+                say("before the interruption")
+            steer, m = None, lines.get()
+            if m["method"] == "_session/steering":
+                tell("steer", m)
+                if "own turn" in mode:
+                    send(id=m["id"], result={"outcome": "promptRequired", "reason": "noRunningTurn"})
+                    end()
+                    continue
+                steer = m
+                if "late" not in mode:
+                    send(id=steer["id"], result={"outcome": "injected"})
+                    say("still before it")
+                m = lines.get()
+            assert m["method"] == "session/cancel", m
+            if steer:
+                if "late" in mode:
+                    send(id=steer["id"], result={"outcome": "injected"})
+                record("user.message", content=steer["params"]["prompt"][0]["text"], delivery="steering")
+            say("Info: Operation cancelled by user")
+            end("cancelled")
+            continue
         if turn > 1:
             if unanswered:
                 send(id=unanswered, result={"outcome": "injected"})
@@ -466,7 +494,7 @@ def copilot_run(tmp_path, monkeypatch):
          "model": "small", "budget_tokens": 50000, "prompt": "do work"}])
     copilot.write_settings(sandbox.home(run, "me"), [run / "agents" / "me"])
 
-    def go(mode, *messages):
+    def go(mode, *messages, then=None):
         monkeypatch.setenv("FAKE_COPILOT", mode)
         # waited out only where no answer comes; elsewhere a deadline that a loaded machine must hold
         monkeypatch.setattr(swarm, "STEER_ANSWER", 2 if mode == "no answer" else 10)
@@ -479,7 +507,7 @@ def copilot_run(tmp_path, monkeypatch):
                 await asyncio.sleep(0.05)
             for text, interrupt in messages:
                 sent = swarm.send("steer-copilot", "me", text, interrupt=interrupt)
-            code, info = await asyncio.to_thread(swarm.wait_steer, "steer-copilot", sent, True, 15)
+            code, info = await (then(sent) if then else asyncio.to_thread(swarm.wait_steer, "steer-copilot", sent, True, 15))
             await asyncio.wait_for(runner, 15)
             return code, info
         code, info = asyncio.run(both())
@@ -533,3 +561,176 @@ def test_a_copilot_that_dies_before_it_answers_ends_the_run(copilot_run):
     code, info, told, run = copilot_run("crash", ("use schema v2", False))
     assert (code, info["state"]) == (1, "agent_error")
     assert [d["mode"] for _, _, d in events(run, "steer")] == ["inbox"]
+
+
+@pytest.mark.parametrize("how", ["own turn", "same turn", "same turn, answered late"])
+def test_an_interrupted_turn_is_not_the_reply(copilot_run, tmp_path, how):
+    async def then(sent):
+        async def until(seen):
+            deadline = time.time() + 15
+            while not seen():
+                assert time.time() < deadline
+                await asyncio.sleep(0.05)
+        prompts = 2 if how == "own turn" else 1
+        await until(lambda: len((tmp_path / "told").read_text().splitlines()) == prompts + 1)
+        swarm.send("steer-copilot", "me", "HANG", interrupt=True)
+        await until(lambda: len(events(swarm.RUNS / "steer-copilot", "turn_start")) == prompts + 1)
+        code, info = swarm.wait_steer("steer-copilot", sent, True, 0)
+        assert (code, info["state"], info["reply"]) == (124, "waiting", "")
+        swarm.send("steer-copilot", "me", "ANSWER", interrupt=True)
+        return await asyncio.to_thread(swarm.wait_steer, "steer-copilot", sent, True, 15)
+    code, info, _, run = copilot_run(f"until cancelled, {how}", ("use schema v2", False), then=then)
+    assert (code, info["state"], info["reply"]) == (0, "replied", "THE ANSWER")
+    assert [d["stop"] for _, _, d in events(run, "turn_end")][-3:] == (
+        ["interrupted", "interrupted", "end_turn"])
+
+
+@pytest.fixture
+def asked(tmp_path, monkeypatch):
+    """The log of a run whose agent is in the turn that the message "first" began."""
+    setup_run(tmp_path, monkeypatch, "steer-cut", [{"id": "me", "command": ["none"], "model": "m", "prompt": "hi"}])
+    db = swarm.open_db("steer-cut")
+    swarm.log(db, "me", "steer", msg=1, client_id="first", sender="user", text="a question", mode="inbox")
+    swarm.log(db, "me", "turn_start", turn=2, messages=[1], notices=[])
+    swarm.log(db, "me", "text", text="before the interruption")
+    yield db
+    db.close()
+
+
+def interruption(db):
+    swarm.log(db, "me", "steer", msg=2, client_id="second", sender="user", text="stop", mode="interrupt")
+    swarm.log(db, "me", "text", text="Info: Operation cancelled by user")
+
+
+def turn(db, number, *texts, ended=True):
+    swarm.log(db, "me", "turn_start", turn=number, messages=[], notices=[])
+    for text in texts:
+        swarm.log(db, "me", "text", text=text)
+    if ended:
+        swarm.log(db, "me", "turn_end", turn=number, stop="end_turn", tokens=1, cost=0)
+
+
+@pytest.mark.parametrize("during", ["the interruption", "the wait", "the next turn"])
+@pytest.mark.parametrize("last", ["agent_done", "agent_error", "run_done"])
+def test_no_answer_after_an_interruption_is_no_reply(asked, last, during):
+    interruption(asked)
+    if during != "the interruption":
+        swarm.log(asked, "me", "turn_end", turn=2, stop="interrupted", tokens=1, cost=0)
+    if during == "the next turn":
+        turn(asked, 3, "half an ans", ended=False)
+    swarm.log(asked, None if last == "run_done" else "me", last)
+    code, info = swarm.wait_steer("steer-cut", "first", True, 5)
+    assert (code, info["state"], info["reply"]) == (1, last, "")
+
+
+@pytest.mark.parametrize("resume", ["asked for", "begun"])
+def test_a_run_that_ended_after_an_interruption_does_not_answer_when_it_is_resumed(asked, resume):
+    interruption(asked)
+    swarm.log(asked, None, "run_done")
+    if resume == "asked for":
+        (swarm.RUNS / "steer-cut" / ".resuming").write_text("{}")
+    else:
+        swarm.log(asked, None, "run_resumed")
+        turn(asked, 3, "about something else")
+    code, info = swarm.wait_steer("steer-cut", "first", True, 5)
+    assert (code, info["state"], info["reply"]) == (1, "run_done", "")
+
+
+@pytest.mark.parametrize("over", [False, True])
+def test_a_message_taken_after_the_interruption_was_asked_for(asked, over):
+    """Copilot may answer only then that it took it. An interruption of an earlier turn has nothing to do with it."""
+    def late():
+        swarm.log(asked, "me", "steer", msg=3, client_id="late", sender="user", text="a question", mode="inline")
+    swarm.log(asked, "me", "steer", msg=2, client_id="second", sender="user", text="stop", mode="interrupt")
+    if not over:
+        late()
+    swarm.log(asked, "me", "text", text="Info: Operation cancelled by user")
+    code, info = swarm.wait_steer("steer-cut", "late", True, 0)
+    assert (code, info.get("reply", "")) == (124, "")
+    swarm.log(asked, "me", "turn_end", turn=2, stop="interrupted", tokens=1, cost=0)
+    turn(asked, 3, *([] if over else ["THE ANSWER"]), ended=not over)
+    if over:
+        late()
+        swarm.log(asked, "me", "text", text="THE ANSWER")
+        swarm.log(asked, "me", "turn_end", turn=3, stop="end_turn", tokens=1, cost=0)
+    code, info = swarm.wait_steer("steer-cut", "late", True, 5)
+    assert (code, info["state"], info["reply"]) == (0, "replied", "THE ANSWER")
+
+
+def test_an_interruption_does_not_begin_the_time_again(asked, monkeypatch):
+    class Clock:
+        now, interrupted = 0, False
+
+        def time(self):
+            return self.now
+
+        def sleep(self, seconds):
+            self.now += seconds
+            if self.now > 8 and not self.interrupted:
+                self.interrupted = True
+                interruption(asked)
+    clock = Clock()
+    monkeypatch.setattr(swarm, "time", clock)
+    code, info = swarm.wait_steer("steer-cut", "first", True, 10)
+    assert (code, info["state"], info["reply"]) == (124, "waiting", "") and clock.interrupted and clock.now < 11
+
+
+# ---------------------------------------------------------------- the order of the inbox
+
+def post_office(tmp_path, monkeypatch, **spec):
+    run, config = setup_run(tmp_path, monkeypatch, "steer-order", [
+        {"id": name, "command": ["none"], "model": "m", "budget_tokens": 50000, "prompt": "hi", **spec}
+        for name in ("me", "mate")])
+    office = swarm.PostOffice(run, config, swarm.open_db("steer-order"))
+    office.agents["me"].state = "busy"
+    return office, office.agents["me"]
+
+
+def mail(office, text):
+    office.accept(office.agents["mate"], {"id": text, "to": "me", "text": text})
+
+
+def notice(office, how):
+    office.requests[how] = ("me", "mate")  # "me" asked, and is told that no reply comes
+    office.complete(how, how, how)
+
+
+def steer(office, text):
+    office.accept_steer({"id": text, "from": "user", "to": "me", "text": text})
+
+
+def test_a_steering_message_goes_behind_what_is_in_the_inbox(tmp_path, monkeypatch):
+    async def go():
+        office, me = post_office(tmp_path, monkeypatch)
+        mail(office, "message")
+        notice(office, "receipt")
+        steer(office, "steer")
+        notice(office, "failure")
+        steer(office, "steer 2")
+        assert [m["text"] for m in me.inbox] == ["message", "receipt", "steer", "failure", "steer 2"]
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("answers", [(0, 1), (1, 0)])
+def test_what_copilot_answers_late_goes_where_it_arrived(tmp_path, monkeypatch, answers):
+    async def go():
+        office, me = post_office(tmp_path, monkeypatch, adapter="copilot", sandbox="copilot")
+        me.session, me._accepting_steer, asked = "s1", True, []
+
+        def ask(method, params):
+            asked.append(asyncio.get_running_loop().create_future())
+            return asked[-1]
+        monkeypatch.setattr(me, "ask", ask)
+        notice(office, "receipt")
+        steer(office, "steer")
+        notice(office, "failure")
+        mail(office, "message")
+        steer(office, "steer 2")
+        notice(office, "receipt 2")
+        assert [m["text"] for m in me.inbox] == ["receipt", "failure", "message", "receipt 2"]
+        for which in answers:
+            asked[which].set_result({"outcome": "promptRequired"})
+            await asyncio.sleep(0)
+        assert [m["text"] for m in me.inbox] == [
+            "receipt", "steer", "failure", "message", "steer 2", "receipt 2"]
+    asyncio.run(go())

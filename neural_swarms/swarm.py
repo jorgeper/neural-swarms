@@ -415,8 +415,8 @@ def ensure_supervisor(wait=10):
     except OSError:
         return False
     HOME.mkdir(parents=True, exist_ok=True)
-    with open(LOG, "a") as out:
-        subprocess.Popen([sys.executable, "-m", "neural_swarms.swarm", "up"], stdout=out, stderr=out,
+    with open(LOG, "a") as out:  # -P: our own code, not that of a clone we happen to be called in
+        subprocess.Popen([sys.executable, "-P", "-m", "neural_swarms.swarm", "up"], stdout=out, stderr=out,
                          stdin=subprocess.DEVNULL, **DETACHED)  # outlives us; ctrl-c here won't stop it
     deadline = time.time() + wait
     while time.time() < deadline:
@@ -512,7 +512,7 @@ def supervise(url, running):
                 closed.rename(marker)
             out = open(RUNS / run_id / "harness.log", "a")  # noqa: SIM115 - the harness keeps it
             process = running[run_id] = subprocess.Popen(
-                [sys.executable, "-m", "neural_swarms.swarm", "run", run_id],
+                [sys.executable, "-P", "-m", "neural_swarms.swarm", "run", run_id],  # -P: see ensure_supervisor
                 stdout=out, stderr=out, stdin=subprocess.DEVNULL,
                 **DETACHED,  # its own process group: ctrl-c here doesn't kill it
             )
@@ -1776,7 +1776,8 @@ class PostOffice:
             (time.time(), sender, to, client_id, text, False, None))
         msg_id = cur.lastrowid
         message = {"id": msg_id, "from": sender, "to": to, "text": text, "expect_reply": False,
-                   "kind": "steer", "in_reply_to": None, "wake": True}
+                   "kind": "steer", "in_reply_to": None, "wake": True,
+                   "behind": recipient.inbox[-1] if recipient.inbox else None}  # its place, if it gets there late
         if recipient.state == "busy" and interrupt:
             log(self.db, to, "steer", msg=msg_id, client_id=client_id, sender=sender, text=text, mode="interrupt")
             recipient.inbox.append(message)
@@ -1801,10 +1802,11 @@ class PostOffice:
         log(self.db, message["to"], "steer", msg=message["id"], client_id=client_id, sender=message["from"],
             text=message["text"], mode="inline" if inline else "inbox")
         if not inline:
-            self.deliver(message)
-            self.agents[message["to"]].inbox.sort(key=lambda m: m["id"] or 0)  # others may have come in meanwhile
+            # Others may have come in meanwhile: it goes behind what was there when it arrived. Notices have no id.
+            self.deliver(message, max((place for place, m in enumerate(self.agents[message["to"]].inbox, 1)
+                                       if m is message["behind"] or (m["id"] and m["id"] < message["id"])), default=0))
 
-    def deliver(self, message):
+    def deliver(self, message, place=None):
         recipient = self.agents[message["to"]]
         if recipient.state in ("done", "failed") or recipient.exhausted:
             over = recipient.state in ("done", "failed")
@@ -1813,7 +1815,7 @@ class PostOffice:
             if message["kind"] == "message" and message["expect_reply"]:
                 self.complete(message["id"], "failure", f"{recipient.id} {'has' if over else 'is'} {why}")
             return
-        recipient.inbox.append(message)
+        recipient.inbox.insert(len(recipient.inbox) if place is None else place, message)
         self.changed.set()
 
     def complete(self, request, how, why):
@@ -2614,6 +2616,7 @@ def wait_steer(run_id, client_id, wait_reply=False, timeout=120, after_id=0):
     deadline = time.time() + (timeout if wait_reply else min(timeout, 3))
     steer_id = target = mode = msg_id = started_id = None
     last, lines = after_id, []
+    cut, stopping = False, set()  # its turn was interrupted; whose turn is being interrupted as it arrives
     db = None
     try:
         while True:
@@ -2630,33 +2633,40 @@ def wait_steer(run_id, client_id, wait_reply=False, timeout=120, after_id=0):
                         if not wait_reply:
                             return 0, {"id": run_id, "client_id": client_id, "agent": target,
                                        "msg": msg_id, "mode": mode, "state": "delivered"}
-                        if mode == "inline":
-                            started_id = ev_id
+                        if mode == "inline":  # Copilot may say so only after an interruption
+                            cut = who in stopping
+                            started_id = None if cut else ev_id
                     elif kind == "steer_rejected" and data.get("client_id") == client_id:
                         return 1, {"id": run_id, "client_id": client_id, "agent": data.get("to"),
                                    "state": "rejected", "reason": data.get("reason")}
                     elif kind == "run_done" and not is_resuming(run) and not events_after(db, ev_id):
                         return 1, {"id": run_id, "client_id": client_id, "state": "finished",
                                    "reason": "run finished before message was delivered"}
+                    elif kind == "steer" and data.get("mode") == "interrupt":
+                        stopping.add(who)
+                    elif kind in ("turn_start", "turn_end"):
+                        stopping.discard(who)
                     continue
                 if kind == "steer" and data.get("client_id") == client_id:  # an interrupt dropped it: see steered
                     mode, started_id, lines = data.get("mode"), None, []
+                elif started_id and kind == "steer" and who == target and data.get("mode") == "interrupt":
+                    started_id, lines, cut = None, [], True  # no reply: that comes in a later turn, which does not name it
                 elif started_id is None:
-                    if kind == "turn_start" and who == target and msg_id in (data.get("messages") or []):
+                    if kind == "turn_start" and who == target and (cut or msg_id in (data.get("messages") or [])):
                         started_id = ev_id
                     elif (kind in ("agent_done", "agent_error") and who == target) or (
-                            kind == "run_done" and not is_resuming(run) and not events_after(db, ev_id)):
+                            kind == "run_done" and (cut or not is_resuming(run) and not events_after(db, ev_id))):
                         return 1, {"id": run_id, "client_id": client_id, "agent": target, "msg": msg_id,
                                    "mode": mode, "state": kind, "reply": ""}
                 else:
                     if kind == "text" and who == target:
                         lines.append(data.get("text", ""))
                     elif (kind == "turn_end" and who == target) or (kind in ("agent_done", "agent_error") and who == target) or kind == "run_done":
-                        ok = kind in ("turn_end", "agent_done")
+                        ok = kind == "turn_end" or (kind == "agent_done" and not cut)
                         return (0 if ok else 1), {"id": run_id, "client_id": client_id, "agent": target,
                                                   "msg": msg_id, "mode": mode,
                                                   "state": "replied" if ok else kind,
-                                                  "reply": "\n".join(lines).strip()}
+                                                  "reply": "\n".join(lines).strip() if ok or not cut else ""}
             if time.time() >= deadline:
                 if steer_id is None:
                     return (124 if wait_reply else 0), {"id": run_id, "client_id": client_id, "state": "queued"}
