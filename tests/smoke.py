@@ -1,6 +1,8 @@
-"""Does the engine still start? In a home of its own, so one that is at work is not touched. No model is asked.
+"""Does the engine still start, and does the whole suite pass? It fails when either does.
 
-  uv run --frozen python tests/smoke.py
+The engine gets a home of its own, so one that is at work is not touched. No model is asked.
+
+  uv run --frozen --with pytest --with pytest-xdist python tests/smoke.py
 """
 
 import json
@@ -36,4 +38,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home, socket.soc
         else:
             up.kill()
         up.wait(10)
-print("PASSED: the supervisor starts, its page answers, and ls works")
+print("PASSED: the supervisor starts, its page answers, and ls works", flush=True)
+
+left_out = ["@tests/fail-on-windows.txt"] if sys.platform == "win32" else []
+suite = subprocess.run([sys.executable, "-m", "pytest", "-q", "-n", "8", *left_out], cwd=Path(__file__).resolve().parent.parent)
+sys.exit("FAILED: the tests" if suite.returncode else None)

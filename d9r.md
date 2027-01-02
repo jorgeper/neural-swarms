@@ -30,16 +30,13 @@ of test". `d9r check <level>` runs one, and with `--write` it writes the time he
 | Level | Command | It takes |
 |---|---|---|
 | **Unit tests**: the test files you name | `uv run --frozen --with pytest pytest -q @tests/fail-on-windows.txt <the test files>` | 2 seconds, measured 2027-01-01 |
-| **Smoke test**: does it still start | `uv run --frozen python tests/smoke.py` | 1 second, measured 2027-01-01 |
+| **Smoke test**: does it still start, and the whole suite | `uv run --frozen --with pytest --with pytest-xdist python tests/smoke.py` | 22 seconds, measured 2027-01-01 |
 | **Full test**: everything | `uv run --frozen --with pytest --with pytest-xdist pytest -q -n 4 @tests/fail-on-windows.txt` | 20 seconds, measured 2027-01-01 |
 
-`tests/fail-on-windows.txt` names the 31 tests that are left out on Windows. They failed there before any change of ours:
-25 every time, and six in `test_resume.py` and `test_steer.py` now and then. On a Mac or Linux leave the file out of both
-commands. Nothing is added to it to make a change pass. A change that makes one of them pass takes it out.
-
-Run the tests without `NEURAL_SWARMS_SANDBOX` in the environment. When it is `off`,
-`test_a_windows_without_the_sandbox_is_named_before_and_in_the_run` in `test_copilot_acp.py` fails, whatever was changed. In
-PowerShell, in the same terminal: `Remove-Item Env:NEURAL_SWARMS_SANDBOX`.
+`tests/fail-on-windows.txt` names the 30 tests that are left out on Windows. They failed there before any change of ours:
+24 every time, and six in `test_resume.py` and `test_steer.py` unless `PYTHONUTF8=1` is set. On a Mac or Linux leave the
+file out of the commands for the unit tests and the full test; the smoke test does that itself. Nothing is added to it to
+make a change pass. A change that makes one of them pass takes it out.
 
 Every change brings its own unit tests, and a fix brings a test that fails without it. No test asks a model or needs a
 login: an agent program is played by a fake one, as in `tests/fake_acp_agent.py`. Nobody weakens or removes a test to
