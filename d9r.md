@@ -45,8 +45,8 @@ make a change pass.
 ## Try a change
 | To try a change | Here |
 |---|---|
-| **Start a test copy** | none yet. By hand: "Run it", above, with a home and a port of its own. `tests/smoke.py` starts a copy, but ends it at once |
-| **Clean up after it** | none yet. By hand, with the copy's `NEURAL_SWARMS_HOME` set: `neural-swarm stop <run>` for each run that is still going, then `down`, which ends no run, then delete that folder |
+| **Start a test copy** | `uv run --frozen python tests/trial.py up`: a copy from this folder's code, with a home and a free port of its own and three sample runs (finished, going on, failed). No model, no login. It prints its address, its home and the command that ends it. Several can be up at once |
+| **Clean up after it** | `uv run --frozen python tests/trial.py down <home>`: ends its supervisor and its runs and deletes its folder, also after a crash, and when run twice. It refuses the real home, and any folder that `up` did not make |
 | **Kept apart from** | see below: the installed engine and other projects' runs are, as long as `NEURAL_SWARMS_HOME` is set. The logins are not |
 | **Stand-ins** | `tests/`: `fake_acp_agent.py` plays an agent program. Those for Claude Code, Copilot, agy and GitHub are inside `test_claude_cli.py`, `test_copilot_acp.py`, `test_agy_acp.py` and `test_github_login.py`, and only those tests can use them |
 | **Page driver** | none yet |
