@@ -4,7 +4,10 @@ What changed in this version of neural-swarms, newest first.
 
 ## Unreleased
 
-- A message you send with `neural-swarm send` reaches a GitHub Copilot agent while it works, as it does a Claude Code agent. Until now it waited for the end of the turn. A Copilot that can't do this still reads it in its next turn.
+- A message you send with `neural-swarm send` reaches a GitHub Copilot agent while it works, as it does a Claude Code agent. Until now it waited for the end of the turn. A Copilot that can't do this, or whose turn is just over, reads it in its next turn.
+- On Windows the page of a run shows the files its agents wrote, and counts them, and the feed shows arrows and dots where it showed garbled characters.
+- The output tokens of a Claude agent are counted in full, those of its subagents too, while it works and after a resume. Almost none of them were: a run showed a few dozen where there were thousands.
+- The list of runs no longer fails while a new run is starting: that run shows as waiting, and the others are listed as always.
 
 ## 0.2.0 - 2026-12-31
 

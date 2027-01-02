@@ -931,6 +931,8 @@ class ClaudeAgent(Agent):
         self.session = resume_session or str(uuid.uuid4())
         self.started = bool(resume_session)
         self.seen = set()
+        self.output = {}  # message id -> its output tokens counted so far
+        self.streaming = None  # the id of the message that is being written
         if not self.usage:
             self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0}
         self.decisions = self.folder / ".permissions.jsonl"  # the mailbox's approve answers, to log
@@ -950,6 +952,7 @@ class ClaudeAgent(Agent):
 
     async def prompt(self, text):
         args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                "--include-partial-messages",  # only these say how long each answer became: see count
                 "--model", self.spec["model"], "--tools", CLAUDE_TOOLS,
                 "--setting-sources", "project,local",  # the project's settings, not your own
                 "--mcp-config", self.mcp, "--strict-mcp-config",
@@ -970,6 +973,7 @@ class ClaudeAgent(Agent):
             *self.spec["command"], *args, cwd=self.cwd, env=env,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.stderr, limit=16 * 1024 * 1024)
         self.started = True
+        self.output_before = self.usage["completion_tokens"]
         self.proc.stdin.write((json.dumps({"type": "user", "message": {"role": "user", "content": text},
                                            "parent_tool_use_id": None}) + "\n").encode())
         await self.proc.stdin.drain()
@@ -996,8 +1000,11 @@ class ClaudeAgent(Agent):
         return {"stopReason": result.get("stop_reason") or "end_turn"}
 
     def on_event(self, event):
-        self.log_decisions()
         kind = event.get("type")
+        if kind == "stream_event":  # many a second: nothing but the count is of use here
+            self.count_streamed(event.get("event") or {})
+            return
+        self.log_decisions()
         if kind == "assistant":
             message = event.get("message") or {}
             for block in message.get("content") or []:
@@ -1019,11 +1026,13 @@ class ClaudeAgent(Agent):
                         status="failed" if block.get("is_error") else "completed", output=str(output or "")[:2000])
         elif kind == "result":
             self.cost += event.get("total_cost_usd") or 0
+            self.count_rest(event.get("model_usage_since_last_result") or {})
             log(self.db, self.id, "usage", used=None, session=self.usage, cost=round(self.cost, 6))
 
     def count(self, message):
         """One model call's usage. A call's content blocks come as separate events that repeat its
-        usage, so each message id counts once."""
+        usage, so each message id counts once. Their output is only what was written when the call
+        began, a few tokens: count_streamed and count_rest add the rest."""
         use = message.get("usage")
         if not use or message.get("id") in self.seen:
             return
@@ -1031,7 +1040,30 @@ class ClaudeAgent(Agent):
         cached = use.get("cache_read_input_tokens") or 0
         self.usage["prompt_tokens"] += (use.get("input_tokens") or 0) + (use.get("cache_creation_input_tokens") or 0) + cached
         self.usage["cached_tokens"] += cached
-        self.usage["completion_tokens"] += use.get("output_tokens") or 0
+        self.output[message.get("id")] = use.get("output_tokens") or 0
+        self.add_output(self.output[message.get("id")])
+
+    def count_streamed(self, event):
+        """The whole output of a model call, which comes when its message is complete."""
+        if event.get("type") == "message_start":
+            self.streaming = (event.get("message") or {}).get("id")
+        elif event.get("type") == "message_delta" and self.streaming in self.output:
+            written = (event.get("usage") or {}).get("output_tokens") or 0
+            more = written - self.output[self.streaming]
+            if more > 0:
+                self.output[self.streaming] = written
+                self.add_output(more)
+
+    def count_rest(self, models):
+        """At the end of a turn: the output of its subagents, which is not streamed."""
+        more = (sum(use.get("outputTokens") or 0 for use in models.values())
+                - (self.usage["completion_tokens"] - self.output_before))
+        if more > 0:
+            self.add_output(more)
+        self.output_before = self.usage["completion_tokens"]
+
+    def add_output(self, tokens):
+        self.usage["completion_tokens"] += tokens
         self.tokens = self.usage["prompt_tokens"] + self.usage["completion_tokens"]
         log(self.db, self.id, "usage", used=None, session=dict(self.usage), cost=round(self.cost, 6))
         self.on_tokens()
