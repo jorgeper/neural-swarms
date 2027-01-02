@@ -4,6 +4,8 @@ What changed in this version of neural-swarms, newest first.
 
 ## Unreleased
 
+## 0.3.0 - 2027-01-01
+
 - A message you send with `neural-swarm send` reaches a GitHub Copilot agent while it works, as it does a Claude Code agent. Until now it waited for the end of the turn. A Copilot that can't do this, or whose turn is just over, reads it in its next turn.
 - A resume that was cut off before it could be handed to the supervisor is closed ten seconds later by the supervisor that is running. The run showed as resuming, and could not be resumed again, until the supervisor was restarted.
 - An agent that sends a message to a teammate without budget is told at once that the teammate cannot be woken. It was told that the message starts it.
