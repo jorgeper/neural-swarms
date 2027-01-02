@@ -24,22 +24,56 @@ uv run --frozen neural-swarm down                  # only ever with NEURAL_SWARM
 ```
 
 ## Check it
+Three levels. What each is, when it is run and the limit of the smoke test: the Deliverator's `protocol.md`, "The levels
+of test". `d9r check <level>` runs one, and with `--write` it writes the time here. Each prints clearly whether it passed.
 
-| Level | Command | It takes | Who runs it, and when |
-|---|---|---|---|
-| **Unit tests** | the full test, or the one test file you work on | seconds | the developer, all the time while building |
-| **Smoke test**: does it still start | `uv run --frozen python tests/smoke.py` | 2 seconds | the developer, before asking for a review and after every fix |
-| **Full test**: everything | `uv run --frozen --with pytest --with pytest-xdist pytest -q -n 4 @tests/fail-on-windows.txt` | 10 seconds | the tester, and the developer again right before the merge |
+| Level | Command | It takes |
+|---|---|---|
+| **Unit tests**: the test files you name | `uv run --frozen --with pytest pytest -q @tests/fail-on-windows.txt <the test files>` | 2 seconds, measured 2027-01-01 |
+| **Smoke test**: does it still start | `uv run --frozen python tests/smoke.py` | 1 second, measured 2027-01-01 |
+| **Full test**: everything | `uv run --frozen --with pytest --with pytest-xdist pytest -q -n 4 @tests/fail-on-windows.txt` | 20 seconds, measured 2027-01-01 |
 
 `tests/fail-on-windows.txt` names the 31 tests that are left out on Windows. They failed there before any change of ours:
-25 every time, and six in `test_resume.py` and `test_steer.py` now and then. On a Mac or Linux leave the file out of the
-command. Nothing is added to it to make a change pass. A change that makes one of them pass takes it out.
+25 every time, and six in `test_resume.py` and `test_steer.py` now and then. On a Mac or Linux leave the file out of both
+commands. Nothing is added to it to make a change pass. A change that makes one of them pass takes it out.
+
+Run the tests without `NEURAL_SWARMS_SANDBOX` in the environment. When it is `off`,
+`test_a_windows_without_the_sandbox_is_named_before_and_in_the_run` in `test_copilot_acp.py` fails, whatever was changed. In
+PowerShell, in the same terminal: `Remove-Item Env:NEURAL_SWARMS_SANDBOX`.
 
 Every change brings its own unit tests, and a fix brings a test that fails without it. No test asks a model or needs a
 login: an agent program is played by a fake one, as in `tests/fake_acp_agent.py`. Nobody weakens or removes a test to
 make a change pass.
 
 ## Try a change
+| To try a change | Here |
+|---|---|
+| **Start a test copy** | none yet. By hand: "Run it", above, with a home and a port of its own. `tests/smoke.py` starts a copy, but ends it at once |
+| **Clean up after it** | none yet. By hand, with the copy's `NEURAL_SWARMS_HOME` set: `neural-swarm stop <run>` for each run that is still going, then `down`, which ends no run, then delete that folder |
+| **Kept apart from** | see below: the installed engine and other projects' runs are, as long as `NEURAL_SWARMS_HOME` is set. The logins are not |
+| **Stand-ins** | `tests/`: `fake_acp_agent.py` plays an agent program. Those for Claude Code, Copilot, agy and GitHub are inside `test_claude_cli.py`, `test_copilot_acp.py`, `test_agy_acp.py` and `test_github_login.py`, and only those tests can use them |
+| **Page driver** | none yet |
+
+What each row holds: the Deliverator's `protocol.md`, "The test copy". What this project has not got yet is written
+"none yet", and the first change that needs it brings it, into this repo.
+
+**Can trying a change touch the installed engine, or the runs of other projects' teams on this computer?** Not while
+`NEURAL_SWARMS_HOME` names a folder of the copy's own, in every terminal you use. `uv run` runs this folder's code, and
+the installed engine is another copy. Runs, launch requests, the supervisor, saved API keys and the engine's own GitHub login
+all go by that folder. **It can in these cases:**
+
+- **`NEURAL_SWARMS_HOME` is not set.** Every command then works on the real home, where the teams of all projects are:
+  `launch` adds a run there, `stop` and `down` end what is at work.
+- **The port is 8642, the default, or one that is in use.** On Windows the copy then starts without an error, and the page you
+  open may be the installed engine's.
+- **`neural-swarm init`**, whatever home is set: it replaces the skill `neural-swarm-god` in `~/.claude/skills` and
+  `~/.agents/skills`, which the owner's own sessions use. Do not run it to try a change.
+- **A real agent without a sandbox.** Claude Code and Codex have none on Windows, and Copilot has none with
+  `NEURAL_SWARMS_SANDBOX=off`. A shell command of such an agent can reach whatever the owner can, the real home too.
+
+**The logins cannot be kept apart.** A real agent in a copy works with the owner's own login of Claude Code, Codex, Copilot or
+agy, and spends from it. `providers add` starts a login when there is none.
+
 In a home of its own, as above: launch a small swarm on a cheap model, with a low `--max-tokens`, and follow it on the
 page. `environments/README.md` has examples. A change that has to do with an agent program (Claude Code, Codex, Copilot)
 is tried once with the real one: a fake one proves only what we believe about it.

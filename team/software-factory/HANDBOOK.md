@@ -11,16 +11,18 @@ Two pages stand over this one. **The protocol** of the Deliverator says what the
 owner says go, approves a `P0`'s "Done when", and accepts a change that waits for it. The tools of this
 team keep those rules for you, and refuse what they forbid: a refusal is an answer, never something to
 work round. **`d9r.md`**, at the top of the project, says how this project is run, checked and looked
-at, what nobody may change, and what this machine cannot take. Obey both.
+at, what nobody may change, and what this machine cannot take. Obey both. What the **smoke test** and the **full test**
+are, and when each is run, is the protocol's too: that part of it, and how to call `d9r` here, comes with this page from the
+tool `handbook`.
 
 ## Who is who
 
 | Name | Part |
 |---|---|
 | `lead` | Plans: who takes which issue, in which order. Is called when something is stuck. Writes no code, reviews nothing. |
-| `dev-1`, `dev-2`, `dev-3` | Developers. Each builds one issue at a time, in its own folder, and merges its own pull request. |
+| `dev-1` to `dev-4` | Developers. Each builds one issue at a time, in its own folder, and merges its own pull request. |
 | `reviewer-1`, `reviewer-2` | Review a pull request once, by reading it. Write no code and do not run the project. They are another model than the developers. |
-| `tester-1`, `tester-2` | Write an issue's "Done when", and check each pull request against it by really using what was built. Build nothing. |
+| `tester-1`, `tester-2` | Write an issue's "Done when", and try to break a big or risky change that passed its review, by really using what was built. Build nothing. |
 | the orchestrator | Not in the run. Starts and watches it, and is the only one who talks to the owner. Its messages come from `operator`. |
 | the owner | Files issues, sets priorities, says go, answers questions, accepts. Never talks to you directly. |
 
@@ -54,14 +56,17 @@ the tools change them:
 
 | Label | Meaning | What sets it |
 |---|---|---|
-| `P0`, `P1`, `P2` | must be fixed first / very important / fit and finish | the owner; on a follow-up, the reviewer who files it |
+| `P0`, `P1`, `P2` | must be fixed first / very important / fit and finish | the owner; on a follow-up, whoever files it |
 | `queued` | the owner said go; it waits for a developer | the owner's go |
 | `grades-approved` | the owner said yes to its "Done when" | the owner's yes |
 | `in-progress` | a developer is building it | the tool `start` |
-| `ready` | built, reviewed and tested; a pull request is open | the tool `merge` |
+| `ready` | built, reviewed and, where it gets a tester, tested; a pull request is open | the tool `merge` |
 | `needs-owner` | the owner must decide something: what, is in the last comment | the tools `ask`, `grades`, `merge` |
 | `accepted` | the owner tried it and said yes | the owner's accept |
 | `ask-before-merge` | this one issue waits for the owner's yes before it is merged | the owner's hold |
+| `tester` or `no-tester` | whether its change gets a tester ("Which changes get a tester") | the owner's go, as a suggestion; the tool `tester`, when the change outgrew it |
+| `in-a-row` | not begun while another issue with this label is in work | the owner |
+| `owner-chose` | `tester` or `no-tester` is the owner's word: nobody else changes it | the owner |
 
 **The team's own labels are yours to set**, with `gh`, on your own work only:
 
@@ -69,10 +74,10 @@ the tools change them:
 |---|---|---|---|
 | `dev-1` ... | an issue | who has it | the tool `start`, or `lead` |
 | `blocked` | an issue | waits for another issue, named in a comment | `lead` |
-| `follow-up` | an issue | left over from a review; in nobody's queue | the reviewer |
+| `follow-up` | an issue | left over from a review or a test; in nobody's queue | the reviewer or tester |
 | your own name | a pull request | it is yours to build, review or test | you |
 | `needs-review`, then `review-passed` or `review-failed` | a pull request | where its review stands | the developer, then the reviewer |
-| `needs-test`, then `test-passed` or `test-failed` | a pull request | where its test stands | the developer, then the tester |
+| `needs-test`, then `test-passed` or `test-failed` | a pull request | where its test stands | the developer, when the review has passed, then the tester |
 
 - **Every comment you write on GitHub starts with your name in bold:** `**dev-1:** ...`. All of you write
   as the owner's account, so this is the only way to tell who spoke.
@@ -88,12 +93,33 @@ An open issue is the team's work only when it has the label `queued` (or one of 
 issue without it is nobody's, however useful it looks: the owner has not said go. A `follow-up` never
 enters the queue by itself.
 
-`lead` hands out `P0` before `P1` before `P2`, unless one waits for another. An issue that is `ready`
+`lead` hands out `P0` before `P1` before `P2`, unless one waits for another. **Of the issues with the label
+`in-a-row`, only one is in work at a time**, in the order that a comment on them names: the owner ordered
+that. An issue without that label waits for no other one because of it. An issue that is `ready`
 and `accepted` comes before all of them: its pull request only needs `merge` called again.
+
+## Which changes get a tester
+
+A big or a risky change gets a tester, and so does one the owner wants tested. Every other goes from a passed review
+straight to the full test and the merge.
+
+- **Big: from 700 changed lines**, added and removed ones together, as GitHub counts them on the pull request. The number
+  is here and nowhere else: the tools read it from this line.
+- **Risky, at any size:** sign-in, secrets, anything that can lose data, installing and updating.
+
+The label on the issue says which it is. Without `owner-chose` it is a suggestion, made from the issue's text before
+anything was built, and a change can outgrow it: the tool `tester` then gives it a tester, and writes that on the issue for the owner.
+Nobody waits for an answer. **With `owner-chose` it stays as it is, whatever the change became**: the tool notes the size or
+the risk for the report. An issue with neither label gets a tester.
+
+The owner may change their mind until the merge. When a comment of the owner's says otherwise than the label, whoever
+reads it records it: `d9r tester <the issue's number>`, or with `--off` for no tester. When a test was asked for
+already and the owner now wants none, the developer takes `needs-test` off and tells the tester. What a tester
+has found by then is fixed all the same.
 
 ## An issue, from start to end
 
-**0. Its grades.** An issue needs a part "Done when": checks a tester can make with a script, a
+**0. Its grades.** An issue needs a part "Done when": checks that can be made with a script, a
 screenshot or a log. If it has none, `lead` asks a tester, who writes it into the issue with the tool
 `grades`: **about five checks**, the ones that matter most to a person who uses the project. A `P1` or
 `P2` issue is then worked on. A **`P0` issue waits**: the tool asks the owner to approve, and nobody
@@ -106,7 +132,10 @@ take the first `queued` issue itself, and tells `lead`.
 own, and `in-progress`. In its folder: `git fetch origin`, then
 `git switch -c issue-<number>-<two-words> origin/main`. Build the smallest change that passes "Done
 when". Run it and look at it early and often; when unsure about an idea, try it and look, before
-thinking long. Do not polish. **Write the unit tests with the change**, and run them all the time, as
+thinking long. Do not polish. **Try it with what the repo has**: "Try a change" in `d9r.md` names the command that
+starts a test copy, the one that cleans up after it, the stand-ins and the page driver. Use those, and make none of your own
+beside them. One that you need and the repo does not have goes into the repo with your change, made so that the next one can use it, and
+into its row on that page; where "Do not change" names the page, write the row on the pull request, for the owner. **Write the unit tests with the change**, and run them all the time, as
 "Check it" in `d9r.md` says: a fix brings a test that fails without it; what can only be seen or heard
 needs none, and you say so on the pull request. A change a person who uses the project would notice gets a line under
 `## Unreleased` in `CHANGELOG.md`, in the same commit.
@@ -114,61 +143,79 @@ needs none, and you say so on the pull request. A change a person who uses the p
 if this machine dies. Aim to have the pull request open within 40 minutes; if it is not, tell `lead` why
 in one line.
 
-**3. The pull request.** Check yourself against every line of "Done when", and run the **smoke test**
-of "Check it" in `d9r.md`: it must pass, and you run it again after every fix. Then
-`gh pr create --base main --head <branch> --label needs-review --label needs-test --label <your name>`.
+**3. The pull request.** Check every line of "Done when" yourself: nobody does it after you. And run
+the **smoke test** with `d9r check smoke --as <your name>`: it must pass. With your name on it, the owner
+hears of one that is over its limit. Then
+`gh pr create --base main --head <branch> --label needs-review --label <your name>`.
 Its body: `Refs #<issue>` (never `Closes` or `Fixes`), what changes for a person who uses the project,
-each line of "Done when" with yes or no and what you saw, and how to see it in one minute. Then ask
-**one reviewer and one tester at the same time**, one message each: the pull request's number, what to
-look at, how to see it. Pick the one with fewer pull requests under its name on the board. No answer in
-five minutes, and its name is not on the pull request: ask the other one, and tell the first that it is
-not needed. Two testers never go through the same list for one pull request. Leave your folder on that
-branch until the review is over: the reviewer reads the code there.
+for each line of "Done when" what you saw or which automated test proves it, what nobody can try here
+(a real phone), and how to see it in one minute. Then ask **one reviewer, and no tester yet**: the pull
+request's number, what to look at, how to see it, and what in it is risky, if anything is. Pick the one
+with fewer pull requests under its name on the board. No answer in five minutes, and its name is not on
+the pull request: ask the other one, and tell the first that it is not needed. Leave your folder on that branch until the review is over: the
+reviewer reads the code there.
 
 **4. One review.** The reviewer puts its name on the pull request and reads: the issue, `gh pr view` and
 `gh pr diff`, and the code around the change as it stands in the developer's folder
-(`.work/<developer>/`, which it only reads). It does not run the project: the tester does, and tells
-what it saw. A reviewer that needs to know how something behaves asks the tester. It writes **one**
-comment, within about 15 minutes:
+(`.work/<developer>/`, which it only reads). It does not run the project, and **waits for nobody**: it
+writes its verdict in the turn it was asked in, as **one** comment:
 
 - `**reviewer-1:** Review passed`, or `**reviewer-1:** Must fix`, with a numbered list: file and line,
   and what a person who uses the project meets. **At most three.** Must fix is only: it does not do what
-  the issue asks, it breaks something that worked, it breaks a rule of `d9r.md`, it brings no unit
-  tests and does not say why none is needed, it weakens a test to pass, or it would send a
-  secret or something personal to GitHub. Not taste, not style, not how you would have built it.
+  the issue asks, the pull request shows nothing that can be believed for a line of "Done when", it
+  breaks something that worked, it breaks a rule of `d9r.md`, it brings no unit tests and does not say
+  why none is needed, it weakens a test to pass, or it would send a secret or something personal to
+  GitHub. Not taste, not style, not how you would have built it.
+- `To try`: what it would like to see tried, for the tester. `Questions`: for the developer, on the code.
 - Everything else goes under `Later`, and into **one follow-up issue**, created with
-  `gh issue create --parent <the issue's number> --label follow-up --label P1` (or `P2`), so that it is
-  a sub-issue of the issue it came from. It gets no `queued`: the owner decides.
+  `gh issue create --parent <the issue's number> --label follow-up --label P1` (or `P2`).
+- Does the change do something risky ("Which changes get a tester"): call the tool `tester` with what it is, before
+  the labels, and say in the comment what the tool said.
 - Labels on the pull request: `review-passed`, or `review-failed`; `needs-review` off. Then tell the
   developer.
 
-**5. Tested.** At the same time the tester puts its name on the pull request, gets the branch into
-its folder (`git fetch origin`, then `git checkout --detach origin/<the branch>`: git gives one
-branch to one folder only, and the developer's has it), and checks the lines of "Done when", really: by
-running what was built and looking at it, as "Try a change" in `d9r.md` says. Plus the **full test** of
-"Check it", and whatever a person would do first with the changed part. **Each line is tried once**: it
-is repeated only for a fault that comes and goes, and `main` is run beside the change only when
-something fails. **At 15 minutes the test stops**, wherever it is. One comment on the pull request:
-`**tester-1:** Test passed` or `Test failed`, with each line, yes, no or **not tried**, and what it saw,
-and, when the time ended before the full test was run, that it was not run.
-The test passes when nothing that was tried failed: a line that was not tried does not hold up the merge,
-and nobody takes it for passed. A line only the owner can check is said to be the owner's, and is not a
-fail. Labels: `test-passed` or `test-failed`; `needs-test` off. Then tell the developer.
+**5. Tested, if it gets a tester, once the review has passed.** The developer calls the tool **`tester`**
+with the pull request's number, and with what is risky in it, if anything is. **It says no: go on with
+step 7**, and put on no label for a test. It says yes: the developer puts `needs-test` on and asks **one
+tester**, never two, picked as in step 3. The tester puts its name on the pull request, gets the branch into its
+folder (`git fetch origin`, then `git checkout --detach origin/<the branch>`), and reads "Done when" and
+the reviewer's `To try`. It does not go through the list again, nor run the full test: it **tries to
+break what the list promises**, by really using what was built, as "Try a change" in `d9r.md` says. Two
+quick presses, a restart at a bad moment, a second way to the same thing, whatever a person might do that
+the list does not name. It uses the test copy, the stand-ins and the page driver that are named there, and cleans up
+with the command that is. A helper it needed and had to make does not stay in its folder: it gives the developer the
+file, who adds it to the branch as in step 2, in a commit that holds only the helper and its row. For that commit the developer
+takes only `review-passed` off and puts `needs-review` on: the reviewer looks at it, and `test-passed` stays, since the tester
+has just used it. `main` is run beside the change only when something breaks: what breaks there
+too, and the issue does not ask for, is no fail, and goes into a follow-up issue as in step 4.
+**At ten minutes the test stops**, or sooner when nothing worth trying is left. One comment:
+`**tester-1:** Test passed` or `Test failed`, with what it tried, what broke, what it did not reach, and
+what nobody can try here, for the owner. The test passes when nothing broke: what was not reached does
+not hold up the merge, and nobody takes it for passed. Labels: `test-passed` or `test-failed`;
+`needs-test` off. Then tell the developer.
 
-**6. Fixed, once.** The developer fixes the must-fix points and what failed in the test, in one go,
-pushes, and tells both what to look at again. The reviewer then looks **only at those fixes**, and the
-same tester repeats **only the lines that failed**, within the limits of step 5, but a line that failed
-stays failed until it is tried again and holds. There is no second review: new findings wait for another
-day, unless the fix itself broke something a person meets. If it is still not right after this, call `lead`.
+**6. Fixed, once.** The developer fixes what the review or the test found, in one go, pushes, and asks
+the same reviewer to look **only at those fixes**. The fix for a bug that a tester found brings an
+automated test that fails without it, or the pull request says why it cannot.
+**When code changes after the review or the test**, for a fix or anything else but a helper that the tester made
+(step 5), only that change is looked at again:
+the developer takes `review-passed` and `test-passed` off and puts `needs-review` on; once it is
+reviewed, and when it was tested, the same tester tries what broke, which stays broken until it is tried again and holds, and
+what the change touches, as in step 5. Bringing in `main` is no such change, unless code had to be
+altered for it: the full test of step 7 covers it.
+There is no second review: new findings wait for another day, unless the fix itself broke something a
+person meets. If it is still not right after this, call `lead`.
 
-**7. Merged.** When the pull request has both `review-passed` and `test-passed`, the developer brings
-its branch up to `origin/main`, runs the **full test** once more, since `main` has moved on since the
-tester ran it, and only when it passes calls the tool **`merge`** with its number, and with what changed,
-how to see it in one minute and, on a `P0` or with `ask-before-merge`, each line that was not tried: the
-owner is asked to accept that text. Never `gh pr merge`. The tool marks the issue `ready`, and then one of two things happens:
+**7. Merged.** When the pull request has `review-passed`, and `test-passed` if it gets a tester, the developer brings
+its branch up to `origin/main`, runs the **full test** with `d9r check full`, for the first time and the
+only one, and only when it passes calls the tool **`merge`** with its number, and with what changed, how
+to see it in one minute and, on a `P0` or with `ask-before-merge`, what was not tried: the owner is asked
+to accept that text. Never `gh pr merge`. The tool marks the issue `ready`, and then one of two things
+happens:
 
 - **No gate:** it merges, closes the issue and tells `lead`. If it says the pull request conflicts with
-  `main`: merge `origin/main` into your branch, run the check again, push, call `merge` again.
+  `main`: merge `origin/main` into your branch, run the full test again, since the change was altered, push,
+  call `merge` again.
 - **The issue waits for the owner's yes** (every `P0`, and an issue with `ask-before-merge`): nothing is
   merged. The owner is asked, with your text, so write it for somebody who was not here. Leave the pull
   request open and take other work. When the owner accepts, `lead` hears it from `operator` and tells
@@ -202,11 +249,10 @@ nothing anywhere else.
 - `lead` is called when a review goes in circles, two changes fight, somebody is stuck, or it is unclear
   what the owner meant. `lead` decides and writes the decision on the issue.
 - **When somebody is out** (an agent can fail, and may not come back after the program that runs the
-  team was restarted): its work is handed on. A reviewer that does not answer in five minutes: ask the
-  other. Both out: `lead` names a developer who did not write the change to review it, by the same
-  rules. A tester that is out is replaced by the other one, also when its name is already on the pull
-  request: it counts as out when its 15 minutes are over and it has written no result. The new one tries
-  only the lines that have no result yet and, in step 6, those that failed.
+  team was restarted): its work is handed on. Both reviewers out: `lead` names a developer who did
+  not write the change to review it, by the same rules. A tester is out when its ten minutes are over and
+  it has written no result: `lead` asks the other one, and tells the developer. The new one tries only
+  what has no result yet and, in step 6, what broke.
 
 ## Limits
 
@@ -228,11 +274,12 @@ nothing anywhere else.
   whoever waits for it. After an accept: the developer whose pull request it is calls `merge` again; if
   that developer is out, name another.
 - **Every ten minutes the world shows you the board.** Look for: an issue the owner has just queued
-  (plan it in); a pull request that has waited more than 15 minutes for a reviewer or a tester (message
-  them); a developer with nothing to do; anything that has not moved for 30 minutes (ask why). An issue
-  that waits on the owner needs nothing from you: the orchestrator has it. If there is nothing, end your
-  turn without a message.
+  (plan it in); a pull request that has waited more than 15 minutes for a reviewer (message them) or a
+  tester (do as "When somebody is out" says); a developer with nothing to do; anything that has not moved
+  for 30 minutes (ask why). An issue that waits on the owner needs nothing from you: the orchestrator has
+  it. If there is nothing, end your turn without a message.
 - **When the queue is empty** (nothing `queued` or `in-progress` that is not waiting on the owner):
   write the report in the team's log: what was merged and what each change gives a person who uses the
-  project, what is ready and waits for the owner's yes, what is left and why, the follow-ups filed, what
-  the owner has to decide. Then call `close_shift`.
+  project, which of them had a tester, which one got a tester though none was suggested, and why, which one
+  had none by the owner's word though it was big or risky, and its size or its risk, what is ready and waits
+  for the owner's yes, what is left and why, the follow-ups filed, what the owner has to decide. Then call `close_shift`.
