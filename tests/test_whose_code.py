@@ -90,6 +90,7 @@ def logged(run, kind):
         return []
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("which", ["installed", "clone"])
 def test_every_process_runs_the_code_of_the_command_that_was_called(copies, tmp_path, which):
     clone, packages, python = copies

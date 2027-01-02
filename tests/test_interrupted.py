@@ -18,11 +18,11 @@ WINDOWS = sys.platform == "win32"
 
 # A `copilot --acp` that does what the message says. A turn costs 235 tokens; 100 of them are reported while it goes on.
 FAKE = r'''
-import json, os, sys, uuid
+import json, os, sys, time, uuid
 from pathlib import Path
-calls = open(os.environ["FAKE_CALLS"], "a")
+calls = open(Path(os.environ["FAKE_CALLS"], str(os.getpid())), "a")  # one each: on Windows, two that append to one file lose lines
 def send(m): print(json.dumps({"jsonrpc": "2.0", **m}), flush=True)
-def record(**item): calls.write(json.dumps({"me": Path.cwd().name, **item}) + "\n"); calls.flush()
+def record(**item): calls.write(json.dumps({"at": time.time_ns(), "me": Path.cwd().name, **item}) + "\n"); calls.flush()
 def drop(**mail):
     Path(".outbox").mkdir(exist_ok=True)
     name = uuid.uuid4().hex
@@ -86,7 +86,8 @@ def engine(tmp_path, monkeypatch):
     a program of their own that can be killed."""
     home, programs = tmp_path / "engine", tmp_path / "bin"
     programs.mkdir()
-    fake, calls = tmp_path / "fake.py", tmp_path / "calls.jsonl"
+    fake, calls = tmp_path / "fake.py", tmp_path / "calls"
+    calls.mkdir()
     fake.write_text(FAKE, encoding="utf-8")
     for name in ("copilot", "claude"):
         program = programs / (f"{name}.cmd" if WINDOWS else name)
@@ -159,7 +160,8 @@ def engine(tmp_path, monkeypatch):
             db.close()
 
         def calls(self, what):
-            return [(c["me"], c[what]) for c in map(json.loads, calls.read_text().splitlines()) if what in c]
+            said = [json.loads(line) for file in calls.iterdir() for line in file.read_text().splitlines()]
+            return [(c["me"], c[what]) for c in sorted(said, key=lambda c: c["at"]) if what in c]
     yield Engine()
     for process in started:
         process.kill()

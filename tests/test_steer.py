@@ -523,7 +523,6 @@ def test_a_copilot_agent_reads_a_message_in_the_turn_it_is_in(copilot_run):
     assert [d["mode"] for _, _, d in events(run, "steer")] == ["inline"]
 
 
-@pytest.mark.slow
 @pytest.mark.parametrize("mode", ["turn over", "error", "another answer", "no answer"])
 def test_what_copilot_did_not_take_is_read_once_in_its_next_turn(copilot_run, mode):
     code, info, told, run = copilot_run(mode, ("use schema v2", False))

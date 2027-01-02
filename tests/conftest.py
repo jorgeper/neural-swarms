@@ -4,15 +4,13 @@ from neural_swarms import providers
 
 
 def pytest_configure(config):
-    config.addinivalue_line("markers", "slow: takes seconds and comes late. In a parallel run it begins first, not alone at the end")
+    config.addinivalue_line("markers", "slow: takes seconds and comes late. With --dist loadgroup it begins first, not alone at the end")
     config.addinivalue_line("markers", "xdist_group(name): of pytest-xdist, which may not be there")
-    if getattr(config.option, "dist", None) == "load":  # what -n of pytest-xdist means: it hands out the tests in chunks
-        config.option.dist = "loadgroup"  # one at a time, and a group (pytest.mark.xdist_group) to one worker
 
 
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config, items):
-    if hasattr(config, "workerinput"):  # in a worker of pytest-xdist
+    if getattr(config.option, "loadgroup", False):  # in a worker of pytest-xdist that gets its tests one at a time, not in chunks
         items.sort(key=lambda item: item.get_closest_marker("slow") is None)
 
 

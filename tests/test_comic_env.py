@@ -32,6 +32,7 @@ def write(s, votes=("b", "c", "b")):
     s.act(s.waiting[0], "script", {"title": "Flat", "panels": [{"scene": f"s{i}", "lines": "l"} for i in range(4)]})
 
 
+@pytest.mark.slow
 def test_a_whole_session(tmp_path):
     s = studio(tmp_path)
     assert s.waiting == PEOPLE and not s.sent  # they are starting anyway: nobody needs waking
