@@ -196,6 +196,64 @@ def test_events_usage_and_cost(tmp_path, monkeypatch):
     assert agent.cost == pytest.approx(0.25)
 
 
+# What Claude Code 2.1 really prints for a turn that uses a subagent. A call's `assistant` events carry the output at
+# its start, 2 tokens; the whole of it comes in the call's message_delta. A subagent's calls have no message_delta,
+# and its last one is not printed at all: only the result counts them. `modelUsage` is the session's total so far.
+FAKE_CLAUDE_STREAM = r'''
+import json, os, sys
+sys.stdin.readline()
+with open(os.environ["FAKE_CALLS"], "a") as log:
+    log.write("turn\n")
+turn = len(open(os.environ["FAKE_CALLS"]).readlines())
+def out(event): print(json.dumps(event), flush=True)
+def use(output): return {"input_tokens": 3, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 1000, "output_tokens": output}
+def streamed(event):
+    if "--include-partial-messages" in sys.argv:
+        out({"type": "stream_event", "event": event, "parent_tool_use_id": None})
+def call(name, output, *blocks, parent=None):
+    message = {"id": f"{name}-{turn}", "usage": use(2)}
+    if not parent:
+        streamed({"type": "message_start", "message": dict(message, content=[])})
+    for block in blocks:
+        out({"type": "assistant", "message": dict(message, content=[block]), "parent_tool_use_id": parent})
+    if not parent:
+        streamed({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": use(output)})
+text = {"type": "text", "text": "Looking."}
+call("main", 200 + turn, text, {"type": "tool_use", "id": "t1", "name": "Agent", "input": {}})
+call("sub", 90, text, parent="t1")
+call("last", 30, text)
+def models(output): return {"claude-haiku": {"inputTokens": 9, "outputTokens": output}}
+mine = 200 + turn + 90 + 40 + 30  # 40: the subagent's last call
+before = sum(200 + t + 160 for t in range(1, turn))
+out({"type": "result", "subtype": "success", "is_error": False, "result": "Done.", "total_cost_usd": 0.25,
+     "modelUsage": models(before + mine), "model_usage_since_last_result": models(mine)})
+sys.stdin.read()
+'''
+
+
+def test_the_whole_output_is_counted_over_turns_and_a_resume(tmp_path, monkeypatch):
+    program = tmp_path / "claude.py"
+    program.write_text(FAKE_CLAUDE_STREAM)
+    agent, db, _ = make_agent(tmp_path, monkeypatch, spec={"command": [sys.executable, str(program)]})
+    checked = []
+    agent.on_tokens = lambda: checked.append(agent.usage["completion_tokens"])
+
+    async def go():
+        await agent.open()
+        await agent.prompt("one")
+        first = dict(agent.usage)
+        await agent.prompt("two")
+        await agent.open(resume_session=agent.session)  # a resumed run starts from the usage it had
+        await agent.prompt("three")
+        return first
+
+    first = asyncio.run(go())
+    assert first == {"prompt_tokens": 3309, "completion_tokens": 361, "cached_tokens": 3000}
+    assert checked[:6] == [2, 201, 203, 205, 233, 361]  # the budget knows a call's output as soon as it is complete
+    assert agent.usage == {"prompt_tokens": 3 * 3309, "completion_tokens": 361 + 362 + 363, "cached_tokens": 9000}
+    assert agent.tokens == 3 * 3309 + 1086 and events(db, "usage")[-1]["session"] == agent.usage
+
+
 def test_permission_decisions_are_logged(tmp_path, monkeypatch):
     agent, db, _ = make_agent(tmp_path, monkeypatch)
 

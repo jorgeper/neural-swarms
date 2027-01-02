@@ -4,6 +4,7 @@ What changed in this version of neural-swarms, newest first.
 
 ## Unreleased
 
+- The output tokens of a Claude agent are counted in full, those of its subagents too, while it works and after a resume. Almost none of them were: a run showed a few dozen where there were thousands.
 - The list of runs no longer fails while a new run is starting: that run shows as waiting, and the others are listed as always.
 
 ## 0.2.0 - 2026-12-31
