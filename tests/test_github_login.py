@@ -14,7 +14,7 @@ import pytest
 from neural_swarms import copilot, github
 
 pytestmark = [pytest.mark.skipif(sys.platform != "win32", reason="Windows only"),
-              pytest.mark.xdist_group("credentials")]  # Credential Manager can lose what two write at the same moment
+              pytest.mark.xdist_group("credentials")]  # one at a time: Credential Manager is one for the whole machine
 
 
 class Fake:
