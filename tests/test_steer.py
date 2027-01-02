@@ -436,7 +436,7 @@ while (m := lines.get()) is not None:
         elif mode == "no answer":
             unanswered = steer["id"]
             end()
-        elif mode in ("dropped", "dropped, answered late", "read", "read, answered late"):
+        elif mode in ("dropped", "dropped, answered late", "read", "read, answered late", "read after its last text"):
             late = mode.endswith("late")
             if not late:
                 send(id=steer["id"], result={"outcome": "injected"})
@@ -446,7 +446,8 @@ while (m := lines.get()) is not None:
             end("cancelled")
             time.sleep(0.3)  # its record comes a little later
             if mode.startswith("read"):
-                record("user.message", content=steer["params"]["prompt"][0]["text"], delivery="steering")
+                record("user.message", content=steer["params"]["prompt"][0]["text"],
+                       delivery="queued" if "last text" in mode else "steering")
             record("abort", reason="user_abort")
         elif mode == "crash":
             sys.exit(3)
@@ -508,7 +509,7 @@ def test_a_copilot_that_does_not_announce_it_is_not_asked(copilot_run):
     assert [how for how, _ in told] == ["prompt", "prompt"] and told[1][1].count("use schema v2") == 1
 
 
-@pytest.mark.parametrize("mode", ["dropped", "dropped, answered late", "read", "read, answered late"])
+@pytest.mark.parametrize("mode", ["dropped", "dropped, answered late", "read", "read, answered late", "read after its last text"])
 def test_a_message_that_an_interrupt_overtook_is_read_once(copilot_run, mode):
     """The real one says "injected" as soon as it has the message, and drops it if the turn is cancelled before the
     model gets it. Only its record tells which of the two it was."""

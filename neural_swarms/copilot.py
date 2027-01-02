@@ -132,8 +132,9 @@ def took(answer):
 
 
 def read_in_turn(home_dir, session):
-    """From Copilot's own record of a session: the messages that were added to a running turn and that the model got,
-    and whether the record of the last turn ends with a cancel (nothing more comes then)."""
+    """From Copilot's own record of a session: every message the model got, and whether the record of the last turn
+    ends with a cancel (nothing more comes then). One that was added to a running turn is there as "steering", or as
+    "queued" when it came during the last text of the turn: the model has both, so how it came is not asked."""
     read, cancelled = [], False
     try:
         lines = (Path(home_dir) / ".copilot" / "session-state" / session / "events.jsonl").read_bytes().splitlines()
@@ -145,10 +146,9 @@ def read_in_turn(home_dir, session):
             kind, data = event["type"], event.get("data") or {}
             if kind == "abort":
                 cancelled = True
-            elif kind == "user.message" and data.get("delivery") == "steering":
-                read.append(str(data.get("content")))
             elif kind == "user.message":
-                cancelled = False  # a new turn
+                read.append(str(data.get("content")))
+                cancelled = False  # a new turn, or more of this one
         except (ValueError, KeyError, TypeError, AttributeError):
             continue  # the last line may be half written
     return read, cancelled
