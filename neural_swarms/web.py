@@ -98,7 +98,7 @@ def files(run_id):
         rel = path.relative_to(run)
         if path.is_file() and not rel.name.startswith("events.db") and rel.parts[0] not in PRIVATE:
             stat = path.stat()
-            out.append({"path": str(rel), "size": stat.st_size, "mtime": stat.st_mtime})
+            out.append({"path": rel.as_posix(), "size": stat.st_size, "mtime": stat.st_mtime})
     return out
 
 
@@ -114,8 +114,13 @@ def inside(run_id, rel):
 def renderer(run_id, default=False):
     """The run's renderer (or ours), with the bridge that gives it `swarm` placed before its own scripts."""
     page = RUNS / run_id / "renderer.html"
-    text = (PAGE.parent / "renderer.html" if default or not page.is_file() else page).read_text()
-    bridge = f"<script>\n{(PAGE.parent / 'bridge.js').read_text()}\n</script>"
+    if default or not page.is_file():
+        page = PAGE.parent / "renderer.html"
+    try:
+        text = page.read_text(encoding="utf-8")
+    except UnicodeDecodeError:  # the swarm's own, which launch wrote in this machine's encoding
+        text = page.read_text(errors="replace")
+    bridge = f"<script>\n{(PAGE.parent / 'bridge.js').read_text(encoding='utf-8')}\n</script>"
     for tag in (r"<head(\s[^>]*)?>", r"<html(\s[^>]*)?>", r"<!doctype[^>]*>"):
         if found := re.search(tag, text, re.I):
             return text[:found.end()] + bridge + text[found.end():]
