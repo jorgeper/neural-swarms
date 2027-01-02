@@ -4,6 +4,7 @@ What changed in this version of neural-swarms, newest first.
 
 ## Unreleased
 
+- The installed `neural-swarm` runs the installed code in all its processes, whatever folder you call it from. Called in a clone of this repo, it started the supervisor and the runs with the code of the clone. `uv run neural-swarm` in a clone still runs the clone's code.
 - An agent reads what came in during its turn in the order in which it came, also when you sent it a message with `neural-swarm send`. Notices, such as "ended its turn without replying", moved ahead of older messages then.
 - `neural-swarm send --wait` and `resume --wait` no longer give the text of an interrupted turn as the reply. They wait for the answer in a later turn, until the time of `--timeout` is over, and end with exit code 1 when none can come any more.
 

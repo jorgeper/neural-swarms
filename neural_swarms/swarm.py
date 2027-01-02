@@ -415,8 +415,8 @@ def ensure_supervisor(wait=10):
     except OSError:
         return False
     HOME.mkdir(parents=True, exist_ok=True)
-    with open(LOG, "a") as out:
-        subprocess.Popen([sys.executable, "-m", "neural_swarms.swarm", "up"], stdout=out, stderr=out,
+    with open(LOG, "a") as out:  # -P: our own code, not that of a clone we happen to be called in
+        subprocess.Popen([sys.executable, "-P", "-m", "neural_swarms.swarm", "up"], stdout=out, stderr=out,
                          stdin=subprocess.DEVNULL, **DETACHED)  # outlives us; ctrl-c here won't stop it
     deadline = time.time() + wait
     while time.time() < deadline:
@@ -512,7 +512,7 @@ def supervise(url, running):
                 closed.rename(marker)
             out = open(RUNS / run_id / "harness.log", "a")  # noqa: SIM115 - the harness keeps it
             process = running[run_id] = subprocess.Popen(
-                [sys.executable, "-m", "neural_swarms.swarm", "run", run_id],
+                [sys.executable, "-P", "-m", "neural_swarms.swarm", "run", run_id],  # -P: see ensure_supervisor
                 stdout=out, stderr=out, stdin=subprocess.DEVNULL,
                 **DETACHED,  # its own process group: ctrl-c here doesn't kill it
             )
