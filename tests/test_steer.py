@@ -600,15 +600,59 @@ def interruption(db):
     swarm.log(db, "me", "text", text="Info: Operation cancelled by user")
 
 
-@pytest.mark.parametrize("ended", [True, False])
-@pytest.mark.parametrize("last", ["agent_done", "agent_error", "run_done"])
-def test_no_answer_after_an_interruption_is_no_reply(asked, last, ended):
-    interruption(asked)
+def turn(db, number, *texts, ended=True):
+    swarm.log(db, "me", "turn_start", turn=number, messages=[], notices=[])
+    for text in texts:
+        swarm.log(db, "me", "text", text=text)
     if ended:
+        swarm.log(db, "me", "turn_end", turn=number, stop="end_turn", tokens=1, cost=0)
+
+
+@pytest.mark.parametrize("during", ["the interruption", "the wait", "the next turn"])
+@pytest.mark.parametrize("last", ["agent_done", "agent_error", "run_done"])
+def test_no_answer_after_an_interruption_is_no_reply(asked, last, during):
+    interruption(asked)
+    if during != "the interruption":
         swarm.log(asked, "me", "turn_end", turn=2, stop="interrupted", tokens=1, cost=0)
+    if during == "the next turn":
+        turn(asked, 3, "half an ans", ended=False)
     swarm.log(asked, None if last == "run_done" else "me", last)
     code, info = swarm.wait_steer("steer-cut", "first", True, 5)
     assert (code, info["state"], info["reply"]) == (1, last, "")
+
+
+@pytest.mark.parametrize("resume", ["asked for", "begun"])
+def test_a_run_that_ended_after_an_interruption_does_not_answer_when_it_is_resumed(asked, resume):
+    interruption(asked)
+    swarm.log(asked, None, "run_done")
+    if resume == "asked for":
+        (swarm.RUNS / "steer-cut" / ".resuming").write_text("{}")
+    else:
+        swarm.log(asked, None, "run_resumed")
+        turn(asked, 3, "about something else")
+    code, info = swarm.wait_steer("steer-cut", "first", True, 5)
+    assert (code, info["state"], info["reply"]) == (1, "run_done", "")
+
+
+@pytest.mark.parametrize("over", [False, True])
+def test_a_message_taken_after_the_interruption_was_asked_for(asked, over):
+    """Copilot may answer only then that it took it. An interruption of an earlier turn has nothing to do with it."""
+    def late():
+        swarm.log(asked, "me", "steer", msg=3, client_id="late", sender="user", text="a question", mode="inline")
+    swarm.log(asked, "me", "steer", msg=2, client_id="second", sender="user", text="stop", mode="interrupt")
+    if not over:
+        late()
+    swarm.log(asked, "me", "text", text="Info: Operation cancelled by user")
+    code, info = swarm.wait_steer("steer-cut", "late", True, 0)
+    assert (code, info.get("reply", "")) == (124, "")
+    swarm.log(asked, "me", "turn_end", turn=2, stop="interrupted", tokens=1, cost=0)
+    turn(asked, 3, *([] if over else ["THE ANSWER"]), ended=not over)
+    if over:
+        late()
+        swarm.log(asked, "me", "text", text="THE ANSWER")
+        swarm.log(asked, "me", "turn_end", turn=3, stop="end_turn", tokens=1, cost=0)
+    code, info = swarm.wait_steer("steer-cut", "late", True, 5)
+    assert (code, info["state"], info["reply"]) == (0, "replied", "THE ANSWER")
 
 
 def test_an_interruption_does_not_begin_the_time_again(asked, monkeypatch):

@@ -2615,7 +2615,8 @@ def wait_steer(run_id, client_id, wait_reply=False, timeout=120, after_id=0):
     db_path = run / "events.db"
     deadline = time.time() + (timeout if wait_reply else min(timeout, 3))
     steer_id = target = mode = msg_id = started_id = None
-    last, lines, cut = after_id, [], False
+    last, lines = after_id, []
+    cut, stopping = False, set()  # its turn was interrupted; whose turn is being interrupted as it arrives
     db = None
     try:
         while True:
@@ -2632,36 +2633,40 @@ def wait_steer(run_id, client_id, wait_reply=False, timeout=120, after_id=0):
                         if not wait_reply:
                             return 0, {"id": run_id, "client_id": client_id, "agent": target,
                                        "msg": msg_id, "mode": mode, "state": "delivered"}
-                        if mode == "inline":
-                            started_id = ev_id
+                        if mode == "inline":  # Copilot may say so only after an interruption
+                            cut = who in stopping
+                            started_id = None if cut else ev_id
                     elif kind == "steer_rejected" and data.get("client_id") == client_id:
                         return 1, {"id": run_id, "client_id": client_id, "agent": data.get("to"),
                                    "state": "rejected", "reason": data.get("reason")}
                     elif kind == "run_done" and not is_resuming(run) and not events_after(db, ev_id):
                         return 1, {"id": run_id, "client_id": client_id, "state": "finished",
                                    "reason": "run finished before message was delivered"}
+                    elif kind == "steer" and data.get("mode") == "interrupt":
+                        stopping.add(who)
+                    elif kind in ("turn_start", "turn_end"):
+                        stopping.discard(who)
                     continue
                 if kind == "steer" and data.get("client_id") == client_id:  # an interrupt dropped it: see steered
                     mode, started_id, lines = data.get("mode"), None, []
-                elif started_id and who == target and (
-                        data.get("mode") == "interrupt" or data.get("stop") == "interrupted"):
+                elif started_id and kind == "steer" and who == target and data.get("mode") == "interrupt":
                     started_id, lines, cut = None, [], True  # no reply: that comes in a later turn, which does not name it
                 elif started_id is None:
                     if kind == "turn_start" and who == target and (cut or msg_id in (data.get("messages") or [])):
                         started_id = ev_id
                     elif (kind in ("agent_done", "agent_error") and who == target) or (
-                            kind == "run_done" and not is_resuming(run) and not events_after(db, ev_id)):
+                            kind == "run_done" and (cut or not is_resuming(run) and not events_after(db, ev_id))):
                         return 1, {"id": run_id, "client_id": client_id, "agent": target, "msg": msg_id,
                                    "mode": mode, "state": kind, "reply": ""}
                 else:
                     if kind == "text" and who == target:
                         lines.append(data.get("text", ""))
                     elif (kind == "turn_end" and who == target) or (kind in ("agent_done", "agent_error") and who == target) or kind == "run_done":
-                        ok = kind in ("turn_end", "agent_done")
+                        ok = kind == "turn_end" or (kind == "agent_done" and not cut)
                         return (0 if ok else 1), {"id": run_id, "client_id": client_id, "agent": target,
                                                   "msg": msg_id, "mode": mode,
                                                   "state": "replied" if ok else kind,
-                                                  "reply": "\n".join(lines).strip()}
+                                                  "reply": "\n".join(lines).strip() if ok or not cut else ""}
             if time.time() >= deadline:
                 if steer_id is None:
                     return (124 if wait_reply else 0), {"id": run_id, "client_id": client_id, "state": "queued"}
