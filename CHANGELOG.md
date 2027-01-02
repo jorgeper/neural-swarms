@@ -4,6 +4,8 @@ What changed in this version of neural-swarms, newest first.
 
 ## Unreleased
 
+- The output tokens of a Claude agent are counted in full, those of its subagents too, while it works and after a resume. Almost none of them were: a run showed a few dozen where there were thousands.
+
 ## 0.2.0 - 2026-12-31
 
 - An agent can run on GitHub Copilot (Windows): `command: [copilot, --acp]`, with a model and an effort, on the Copilot login you have. Its commands run in Copilot's own sandbox, locked; its tokens count towards its budget. `neural-swarm github login` gives such agents a GitHub login through a GitHub App of yours. See [docs/sandbox.md](docs/sandbox.md#github-copilot).
