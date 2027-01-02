@@ -531,3 +531,64 @@ def test_a_copilot_that_dies_before_it_answers_ends_the_run(copilot_run):
     code, info, told, run = copilot_run("crash", ("use schema v2", False))
     assert (code, info["state"]) == (1, "agent_error")
     assert [d["mode"] for _, _, d in events(run, "steer")] == ["inbox"]
+
+
+# ---------------------------------------------------------------- the order of the inbox
+
+def post_office(tmp_path, monkeypatch, **spec):
+    run, config = setup_run(tmp_path, monkeypatch, "steer-order", [
+        {"id": name, "command": ["none"], "model": "m", "budget_tokens": 50000, "prompt": "hi", **spec}
+        for name in ("me", "mate")])
+    office = swarm.PostOffice(run, config, swarm.open_db("steer-order"))
+    office.agents["me"].state = "busy"
+    return office, office.agents["me"]
+
+
+def mail(office, text):
+    office.accept(office.agents["mate"], {"id": text, "to": "me", "text": text})
+
+
+def notice(office, how):
+    office.requests[how] = ("me", "mate")  # "me" asked, and is told that no reply comes
+    office.complete(how, how, how)
+
+
+def steer(office, text):
+    office.accept_steer({"id": text, "from": "user", "to": "me", "text": text})
+
+
+def test_a_steering_message_goes_behind_what_is_in_the_inbox(tmp_path, monkeypatch):
+    async def go():
+        office, me = post_office(tmp_path, monkeypatch)
+        mail(office, "message")
+        notice(office, "receipt")
+        steer(office, "steer")
+        notice(office, "failure")
+        steer(office, "steer 2")
+        assert [m["text"] for m in me.inbox] == ["message", "receipt", "steer", "failure", "steer 2"]
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("answers", [(0, 1), (1, 0)])
+def test_what_copilot_answers_late_goes_where_it_arrived(tmp_path, monkeypatch, answers):
+    async def go():
+        office, me = post_office(tmp_path, monkeypatch, adapter="copilot", sandbox="copilot")
+        me.session, me._accepting_steer, asked = "s1", True, []
+
+        def ask(method, params):
+            asked.append(asyncio.get_running_loop().create_future())
+            return asked[-1]
+        monkeypatch.setattr(me, "ask", ask)
+        notice(office, "receipt")
+        steer(office, "steer")
+        notice(office, "failure")
+        mail(office, "message")
+        steer(office, "steer 2")
+        notice(office, "receipt 2")
+        assert [m["text"] for m in me.inbox] == ["receipt", "failure", "message", "receipt 2"]
+        for which in answers:
+            asked[which].set_result({"outcome": "promptRequired"})
+            await asyncio.sleep(0)
+        assert [m["text"] for m in me.inbox] == [
+            "receipt", "steer", "failure", "message", "steer 2", "receipt 2"]
+    asyncio.run(go())

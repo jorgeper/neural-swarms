@@ -1776,7 +1776,8 @@ class PostOffice:
             (time.time(), sender, to, client_id, text, False, None))
         msg_id = cur.lastrowid
         message = {"id": msg_id, "from": sender, "to": to, "text": text, "expect_reply": False,
-                   "kind": "steer", "in_reply_to": None, "wake": True}
+                   "kind": "steer", "in_reply_to": None, "wake": True,
+                   "behind": recipient.inbox[-1] if recipient.inbox else None}  # its place, if it gets there late
         if recipient.state == "busy" and interrupt:
             log(self.db, to, "steer", msg=msg_id, client_id=client_id, sender=sender, text=text, mode="interrupt")
             recipient.inbox.append(message)
@@ -1801,10 +1802,11 @@ class PostOffice:
         log(self.db, message["to"], "steer", msg=message["id"], client_id=client_id, sender=message["from"],
             text=message["text"], mode="inline" if inline else "inbox")
         if not inline:
-            self.deliver(message)
-            self.agents[message["to"]].inbox.sort(key=lambda m: m["id"] or 0)  # others may have come in meanwhile
+            # Others may have come in meanwhile: it goes behind what was there when it arrived. Notices have no id.
+            self.deliver(message, max((place for place, m in enumerate(self.agents[message["to"]].inbox, 1)
+                                       if m is message["behind"] or (m["id"] and m["id"] < message["id"])), default=0))
 
-    def deliver(self, message):
+    def deliver(self, message, place=None):
         recipient = self.agents[message["to"]]
         if recipient.state in ("done", "failed") or recipient.exhausted:
             over = recipient.state in ("done", "failed")
@@ -1813,7 +1815,7 @@ class PostOffice:
             if message["kind"] == "message" and message["expect_reply"]:
                 self.complete(message["id"], "failure", f"{recipient.id} {'has' if over else 'is'} {why}")
             return
-        recipient.inbox.append(message)
+        recipient.inbox.insert(len(recipient.inbox) if place is None else place, message)
         self.changed.set()
 
     def complete(self, request, how, why):
