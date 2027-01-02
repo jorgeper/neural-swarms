@@ -12,7 +12,7 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-from neural_swarms import swarm, web
+from neural_swarms import copilot, sandbox, swarm, web
 
 # Fake ACP agent:
 # - On prompt 1: writes a marker file, optionally sleeps until cancelled (if "WAIT_CANCEL" in prompt)
@@ -357,3 +357,152 @@ def test_send_validation_and_web_endpoint(tmp_path, monkeypatch):
     db.close()
     with pytest.raises(ValueError, match="already finished"):
         swarm.send("steer-web", "alice", "too late")
+
+
+# ---------------------------------------------------------------- GitHub Copilot: its program answers whether it took it
+
+# Its first turn lasts until a steering message comes, and FAKE_COPILOT says what becomes of that message.
+# The answers are those of the real Copilot 1.0.129. What it is told goes in FAKE_TOLD, a JSON line each.
+FAKE_COPILOT = r'''
+import json, os, queue, sys, threading, time
+
+mode, told, lines = os.environ["FAKE_COPILOT"], open(os.environ["FAKE_TOLD"], "a"), queue.Queue()
+threading.Thread(target=lambda: [lines.put(json.loads(raw)) for raw in sys.stdin] and None or lines.put(None), daemon=True).start()
+
+def send(**m):
+    print(json.dumps({"jsonrpc": "2.0", **m}), flush=True)
+
+def say(text):
+    send(method="session/update", params={"sessionId": "s1", "update": {
+        "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text + "\n"}}})
+
+def tell(how, m):
+    told.write(json.dumps([how, m["params"]["prompt"][0]["text"]]) + "\n"); told.flush()
+
+turn, unanswered = 0, None
+while (m := lines.get()) is not None:
+    method, rid = m.get("method"), m.get("id")
+    if method == "initialize":
+        meta = {} if mode == "unannounced" else {"_meta": {"steering": {"supported": True}}}
+        send(id=rid, result={"protocolVersion": 1, **meta})
+    elif method == "session/new":
+        send(id=rid, result={"sessionId": "s1", "configOptions": [
+            {"id": "model", "category": "model", "options": [{"value": "small"}]},
+            {"id": "allow_all", "category": "permissions", "options": [{"value": "off"}]}]})
+    elif method == "session/set_config_option":
+        send(id=rid, result={})
+    elif method == "session/prompt":
+        turn += 1
+        tell("prompt", m)
+        end = lambda why="end_turn": send(id=rid, result={"stopReason": why})
+        if turn > 1:
+            if unanswered:
+                send(id=unanswered, result={"outcome": "injected"})
+            say("SECOND TURN")
+            end()
+            continue
+        say("working")
+        if mode == "unannounced":
+            time.sleep(1.5)
+            end()
+            continue
+        steer = lines.get()
+        assert steer["method"] == "_session/steering" and steer["params"]["sessionId"] == "s1", steer
+        tell("steer", steer)
+        if mode == "injected":
+            send(id=steer["id"], result={"outcome": "injected"})
+            time.sleep(0.3)
+            say("SAME TURN")
+            end()
+        elif mode == "turn over":
+            end()
+            time.sleep(0.8)
+            send(id=steer["id"], result={"outcome": "promptRequired", "reason": "noRunningTurn"})
+        elif mode == "error":
+            send(id=steer["id"], error={"code": -32602, "message": "Session s1 not found"})
+            end()
+        elif mode == "another answer":
+            send(id=steer["id"], result={"outcome": "queued"})
+            end()
+        elif mode == "no answer":
+            unanswered = steer["id"]
+            end()
+        elif mode == "interrupted":
+            assert lines.get()["method"] == "session/cancel"
+            send(id=steer["id"], result={"outcome": "injected"})
+            end("cancelled")
+        elif mode == "crash":
+            sys.exit(3)
+'''
+
+
+@pytest.fixture
+def copilot_run(tmp_path, monkeypatch):
+    """Runs a swarm of one fake Copilot, sends it messages while it is in its first turn, and waits for the end."""
+    (tmp_path / "fake.py").write_text(FAKE_COPILOT, encoding="utf-8")
+    monkeypatch.setenv("FAKE_TOLD", str(tmp_path / "told"))
+    monkeypatch.setattr(swarm.github, "FILE", tmp_path / "github.json")
+    monkeypatch.setattr(swarm, "prices", lambda models: {})
+    monkeypatch.setattr(swarm, "STEER_ANSWER", 2)
+    run, _ = setup_run(tmp_path, monkeypatch, "steer-copilot", [
+        {"id": "me", "command": [sys.executable, str(tmp_path / "fake.py")], "adapter": "copilot", "sandbox": "copilot",
+         "model": "small", "budget_tokens": 50000, "prompt": "do work"}])
+    copilot.write_settings(sandbox.home(run, "me"), [run / "agents" / "me"])
+
+    def go(mode, *messages):
+        monkeypatch.setenv("FAKE_COPILOT", mode)
+
+        async def both():
+            runner = asyncio.create_task(swarm.run_swarm("steer-copilot"))
+            deadline = time.time() + 15
+            while not ((run / "events.db").exists() and events(run, "text")):
+                assert time.time() < deadline and not runner.done()
+                await asyncio.sleep(0.05)
+            for text, interrupt in messages:
+                sent = swarm.send("steer-copilot", "me", text, interrupt=interrupt)
+            code, info = await asyncio.to_thread(swarm.wait_steer, "steer-copilot", sent, True, 15)
+            await asyncio.wait_for(runner, 15)
+            return code, info
+        code, info = asyncio.run(both())
+        told = [json.loads(line) for line in (tmp_path / "told").read_text().splitlines()]
+        return code, info, told, run
+    return go
+
+
+def test_a_copilot_agent_reads_a_message_in_the_turn_it_is_in(copilot_run):
+    code, info, told, run = copilot_run("injected", ("use schema v2", False))
+    assert (code, info["mode"], info["reply"]) == (0, "inline", "SAME TURN")
+    assert [how for how, _ in told] == ["prompt", "steer"] and "use schema v2" in told[1][1]
+    assert [d["mode"] for _, _, d in events(run, "steer")] == ["inline"]
+
+
+@pytest.mark.parametrize("mode", ["turn over", "error", "another answer", "no answer"])
+def test_what_copilot_did_not_take_is_read_once_in_its_next_turn(copilot_run, mode):
+    code, info, told, run = copilot_run(mode, ("use schema v2", False))
+    assert (code, info["mode"], info["reply"]) == (0, "inbox", "SECOND TURN")
+    assert [how for how, _ in told] == ["prompt", "steer", "prompt"] and told[2][1].count("use schema v2") == 1
+    assert [d["mode"] for _, _, d in events(run, "steer")] == ["inbox"]
+    assert not events(run, "agent_error") and not events(run, "unread")
+
+
+def test_a_copilot_that_does_not_announce_it_is_not_asked(copilot_run):
+    code, info, told, _ = copilot_run("unannounced", ("use schema v2", False))
+    assert (code, info["mode"], info["reply"]) == (0, "inbox", "SECOND TURN")
+    assert [how for how, _ in told] == ["prompt", "prompt"] and told[1][1].count("use schema v2") == 1
+
+
+def test_a_message_that_an_interrupt_overtook_is_still_read(copilot_run):
+    """The real one says "injected" and then drops the message with the turn, when both come at once."""
+    code, info, told, run = copilot_run("interrupted", ("use schema v2", False), ("no, v3", True))
+    assert (code, info["mode"]) == (0, "interrupt")
+    last = told[-1]
+    assert last[0] == "prompt" and last[1].count("use schema v2") == 1
+    assert last[1].index("use schema v2") < last[1].index("no, v3")
+    assert {d["text"]: d["mode"] for _, _, d in events(run, "steer")} == {"use schema v2": "inbox", "no, v3": "interrupt"}
+    assert [d["stop"] for _, _, d in events(run, "turn_end")] == ["interrupted", "end_turn"]
+
+
+def test_a_copilot_that_dies_before_it_answers_ends_the_run(copilot_run):
+    code, info, told, run = copilot_run("crash", ("use schema v2", False))
+    assert (code, info["state"]) == (1, "agent_error")
+    assert [d["mode"] for _, _, d in events(run, "steer")] == ["inbox"]

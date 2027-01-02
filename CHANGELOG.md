@@ -4,6 +4,8 @@ What changed in this version of neural-swarms, newest first.
 
 ## Unreleased
 
+- A message you send with `neural-swarm send` reaches a GitHub Copilot agent while it works, as it does a Claude Code agent. Until now it waited for the end of the turn. A Copilot that can't do this still reads it in its next turn.
+
 ## 0.2.0 - 2026-12-31
 
 - An agent can run on GitHub Copilot (Windows): `command: [copilot, --acp]`, with a model and an effort, on the Copilot login you have. Its commands run in Copilot's own sandbox, locked; its tokens count towards its budget. `neural-swarm github login` gives such agents a GitHub login through a GitHub App of yours. See [docs/sandbox.md](docs/sandbox.md#github-copilot).
