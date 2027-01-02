@@ -49,7 +49,7 @@ make a change pass.
 | **Clean up after it** | `uv run --frozen python tests/trial.py down <home>`: ends its supervisor and its runs and deletes its folder, also after a crash, and when run twice. It refuses the real home, and any folder that `up` did not make |
 | **Kept apart from** | see below: the installed engine and other projects' runs are, as long as `NEURAL_SWARMS_HOME` is set. The logins are not |
 | **Stand-ins** | `tests/`: `fake_acp_agent.py` plays an agent program. Those for Claude Code, Copilot, agy and GitHub are inside `test_claude_cli.py`, `test_copilot_acp.py`, `test_agy_acp.py` and `test_github_login.py`, and only those tests can use them |
-| **Page driver** | none yet |
+| **Page driver** | `uv run --frozen --isolated --group page python tests/page.py <address> [<step> ...]`: opens the page of a test copy, opens a run from the list, does the steps (click, fill, press, see, go, picture), and saves pictures. It fails when the page does not load, shows no runs, or has an error in the browser's console. `--help` explains the steps. It needs Chrome or Edge on the machine; the first time it downloads Playwright, about 45 MB. `--isolated` keeps that out of this folder's `.venv`, and so its own tests out of the smoke test: they run with `uv run --frozen --isolated --group page --with pytest pytest -q tests/test_page.py` |
 
 What each row holds: the Deliverator's `protocol.md`, "The test copy". What this project has not got yet is written
 "none yet", and the first change that needs it brings it, into this repo.
